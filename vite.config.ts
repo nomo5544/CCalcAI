@@ -1,6 +1,5 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import { VitePWA } from 'vite-plugin-pwa';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
@@ -30,26 +29,6 @@ export default defineConfig(() => {
           fs.writeFileSync(path.resolve(distDir, '.nojekyll'), '');
         },
       },
-      VitePWA({
-        registerType: 'autoUpdate',
-        workbox: {
-          globPatterns: ['**/*.{js,css,html,ico,svg}']
-        },
-        manifest: {
-          id: './',
-          name: 'NutriAI - Калькулятор калорій',
-          short_name: 'NutriAI',
-          description: 'Сучасний калькулятор калорій з розпізнаванням їжі по фото та ШІ',
-          theme_color: '#10b981',
-          background_color: '#020617',
-          display: 'standalone',
-          start_url: './',
-          scope: './'
-        },
-        devOptions: {
-          enabled: true,
-        }
-      }),
     ],
     resolve: {
       alias: {
