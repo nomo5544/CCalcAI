@@ -232,16 +232,23 @@ export default function App() {
     setCameraMode(mode);
     setShowLiveCamera(true);
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'environment' }
-      });
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { exact: 'environment' } }
+        });
+      } catch {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: true
+        });
+      }
       setCameraStream(stream);
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
       }
     } catch (err) {
       console.error("Camera access error:", err);
-      showToast("⚠️ Доступ до камери заборонено або обмежено. Будь ласка, завантажте фото з галереї нижче.");
+      showToast("⚠️ Не вдалося запустити камеру. Використовуйте завантаження фото або пошук.");
       setShowLiveCamera(false);
     }
   };
@@ -270,10 +277,8 @@ export default function App() {
         setScanningImage(dataUrl);
         analyzeFoodWithAI(dataUrl, "");
       } else {
-        // Barcode camera capture simulation or random match
-        const randomProd = SAMPLE_BARCODE_PRODUCTS[Math.floor(Math.random() * SAMPLE_BARCODE_PRODUCTS.length)];
-        setScannedProduct(randomProd);
-        showToast(`📦 Штрих-код розпізнано: ${randomProd.name}`);
+        setScanningImage(dataUrl);
+        analyzeFoodWithAI(dataUrl, "Розпізнай цей продукт чи упаковку на фото, визнач назву, вагу, калорії та БЖВ.");
       }
     }
   };
@@ -290,19 +295,19 @@ export default function App() {
     reader.readAsDataURL(file);
   };
 
-  const analyzeFoodWithAI = async (imageBase64?: string, desc?: string) => {
+  const analyzeFoodWithAI = async (imageBase64?: string, desc?: string, barcode?: string) => {
     setIsAnalyzing(true);
     setAiAnalysisResult(null);
     try {
       const res = await fetch("/api/analyze-food", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ imageBase64, description: desc })
+        body: JSON.stringify({ imageBase64, description: desc, barcode })
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Помилка аналізу");
       setAiAnalysisResult(data);
-      showToast("✨ ШІ успішно розпізнав страву!");
+      showToast("✨ ШІ успішно розпізнав страву / продукт!");
     } catch (err: any) {
       showToast("❌ Помилка: " + err.message);
     } finally {
@@ -330,14 +335,23 @@ export default function App() {
     setScanningImage(null);
   };
 
-  const handleBarcodeSearch = (code: string) => {
-    const found = SAMPLE_BARCODE_PRODUCTS.find(p => p.barcode === code || p.name.toLowerCase().includes(code.toLowerCase()));
-    if (found) {
-      setScannedProduct(found);
-      showToast(`📦 Знайдено: ${found.name}`);
-    } else {
-      showToast("⚠️ Продукт не знайдено в базі. Спробуйте інший штрих-код.");
-      setScannedProduct(null);
+  const handleBarcodeSearch = async (codeOrQuery: string) => {
+    if (!codeOrQuery.trim()) return;
+    setIsAnalyzing(true);
+    try {
+      const res = await fetch("/api/analyze-food", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ barcode: codeOrQuery.trim(), description: codeOrQuery.trim() })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Помилка пошуку продукту");
+      setAiAnalysisResult(data);
+      showToast("✨ Продукт успішно розпізнано ШІ!");
+    } catch (err: any) {
+      showToast("❌ " + err.message);
+    } finally {
+      setIsAnalyzing(false);
     }
   };
 

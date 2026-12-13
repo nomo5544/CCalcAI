@@ -23,9 +23,9 @@ const ai = new GoogleGenAI({
 // API Routes
 app.post("/api/analyze-food", async (req, res) => {
   try {
-    const { imageBase64, description } = req.body;
-    if (!imageBase64 && !description) {
-      return res.status(400).json({ error: "Потрібно надати фото або опис продукту" });
+    const { imageBase64, description, barcode } = req.body;
+    if (!imageBase64 && !description && !barcode) {
+      return res.status(400).json({ error: "Потрібно надати фото, опис або штрих-код продукту" });
     }
 
     const contents: any[] = [];
@@ -39,9 +39,11 @@ app.post("/api/analyze-food", async (req, res) => {
       });
     }
     contents.push({
-      text: description 
-        ? `Аналізуй їжу за цим описом: "${description}". Визнач харчову цінність.`
-        : "Детально проаналізуй цю страву чи продукт на фото. Визнач назву, вагу в грамах, калорії, білки, жири, вуглеводи, інгредієнти та коротку пораду щодо харчування.",
+      text: barcode 
+        ? `Визнач назву, вагу, калорії, білки, жири та вуглеводи для продукту за штрих-кодом: "${barcode}".`
+        : description 
+          ? `Аналізуй їжу за цим описом: "${description}". Визнач харчову цінність.`
+          : "Детально проаналізуй цю страву чи продукт на фото. Визнач назву, вагу в грамах, калорії, білки, жири, вуглеводи, інгредієнти та коротку пораду щодо харчування.",
     });
 
     const response = await ai.models.generateContent({
