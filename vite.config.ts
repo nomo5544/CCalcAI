@@ -31,30 +31,19 @@ export default defineConfig(() => {
       },
       VitePWA({
         registerType: 'autoUpdate',
+        workbox: {
+          globPatterns: ['**/*.{js,css,html,ico,svg}']
+        },
         manifest: {
-          id: '/',
+          id: './',
           name: 'NutriAI - Калькулятор калорій',
           short_name: 'NutriAI',
           description: 'Сучасний калькулятор калорій з розпізнаванням їжі по фото та ШІ',
           theme_color: '#10b981',
           background_color: '#020617',
           display: 'standalone',
-          start_url: '/',
-          scope: '/',
-          icons: [
-            {
-              src: 'https://images.unsplash.com/photo-1498837167922-ddd27525d352?w=192&h=192&fit=crop',
-              sizes: '192x192',
-              type: 'image/jpeg',
-              purpose: 'any',
-            },
-            {
-              src: 'https://images.unsplash.com/photo-1498837167922-ddd27525d352?w=512&h=512&fit=crop',
-              sizes: '512x512',
-              type: 'image/jpeg',
-              purpose: 'any',
-            }
-          ]
+          start_url: './',
+          scope: './'
         },
         devOptions: {
           enabled: true,
