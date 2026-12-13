@@ -241,7 +241,7 @@ export default function App() {
       }
     } catch (err) {
       console.error("Camera access error:", err);
-      showToast("❌ Не вдалося отримати доступ до камери. Перевірте дозволи браузера.");
+      showToast("⚠️ Доступ до камери заборонено або обмежено. Будь ласка, завантажте фото з галереї нижче.");
       setShowLiveCamera(false);
     }
   };

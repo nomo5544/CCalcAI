@@ -71,7 +71,8 @@ app.post("/api/analyze-food", async (req, res) => {
       }
     });
 
-    const resultText = response.text || "{}";
+    let resultText = response.text || "{}";
+    resultText = resultText.replace(/^```json\s*/i, "").replace(/^```\s*/i, "").replace(/\s*```$/, "").trim();
     const data = JSON.parse(resultText);
     res.json(data);
   } catch (error: any) {
@@ -121,7 +122,9 @@ app.post("/api/meal-planner", async (req, res) => {
       }
     });
 
-    const data = JSON.parse(response.text || "{}");
+    let planText = response.text || "{}";
+    planText = planText.replace(/^```json\s*/i, "").replace(/^```\s*/i, "").replace(/\s*```$/, "").trim();
+    const data = JSON.parse(planText);
     res.json(data);
   } catch (error: any) {
     console.error("Error meal planner:", error);
