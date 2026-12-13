@@ -76,8 +76,11 @@ export default function App() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const [profile, setProfile] = useState<UserProfile>(() => {
-    const saved = localStorage.getItem('nutriai_profile');
-    return saved ? JSON.parse(saved) : {
+    try {
+      const saved = localStorage.getItem('nutriai_profile');
+      if (saved) return JSON.parse(saved);
+    } catch {}
+    return {
       name: "Олег",
       age: 28,
       gender: "male",
@@ -95,22 +98,32 @@ export default function App() {
 
   const [selectedDate, setSelectedDate] = useState<string>(new Date().toISOString().split('T')[0]);
   const [meals, setMeals] = useState<MealItem[]>(() => {
-    const saved = localStorage.getItem('nutriai_meals');
-    return saved ? JSON.parse(saved) : [
+    try {
+      const saved = localStorage.getItem('nutriai_meals');
+      if (saved) return JSON.parse(saved);
+    } catch {}
+    return [
       { id: '1', category: 'breakfast', name: 'Вівсянка з ягодами та горіхами', weight: 250, calories: 340, protein: 12, fat: 9, carbs: 52, time: '08:30' },
       { id: '2', category: 'lunch', name: 'Куряче філе з бурим рисом та салатом', weight: 350, calories: 520, protein: 44, fat: 12, carbs: 58, time: '13:45' }
     ];
   });
 
   const [waterIntake, setWaterIntake] = useState<number>(() => {
-    const saved = localStorage.getItem('nutriai_water_' + new Date().toISOString().split('T')[0]);
-    return saved ? Number(saved) : 1500;
+    try {
+      const saved = localStorage.getItem('nutriai_water_' + new Date().toISOString().split('T')[0]);
+      return saved ? Number(saved) : 1500;
+    } catch {
+      return 1500;
+    }
   });
   const waterGoal = 2500;
 
   const [weightHistory, setWeightHistory] = useState<WeightEntry[]>(() => {
-    const saved = localStorage.getItem('nutriai_weight_history');
-    return saved ? JSON.parse(saved) : [
+    try {
+      const saved = localStorage.getItem('nutriai_weight_history');
+      if (saved) return JSON.parse(saved);
+    } catch {}
+    return [
       { date: '2026-12-01', weight: 79.5 },
       { date: '2026-12-05', weight: 79.0 },
       { date: '2026-12-09', weight: 78.5 },
@@ -142,8 +155,11 @@ export default function App() {
 
   // Meal Planner State
   const [mealPlan, setMealPlan] = useState<MealPlan | null>(() => {
-    const saved = localStorage.getItem('nutriai_meal_plan');
-    return saved ? JSON.parse(saved) : null;
+    try {
+      const saved = localStorage.getItem('nutriai_meal_plan');
+      if (saved) return JSON.parse(saved);
+    } catch {}
+    return null;
   });
   const [isGeneratingPlan, setIsGeneratingPlan] = useState(false);
   const [plannerGoal, setPlannerGoal] = useState("Схуднення та рельєф");
