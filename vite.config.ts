@@ -27,6 +27,7 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
+          fs.writeFileSync(path.resolve(distDir, '.nojekyll'), '');
         },
       },
       VitePWA({
