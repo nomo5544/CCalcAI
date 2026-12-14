@@ -1,4 +1,4 @@
-const CACHE_NAME = 'nutriai-cache-v3';
+const CACHE_NAME = 'nutriai-cache-v4';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -30,11 +30,17 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
 
   const url = new URL(req.url);
-  if (url.origin !== self.location.origin || url.pathname.includes('/api/')) {
+  if (
+    url.origin !== self.location.origin ||
+    url.pathname.includes('/api/') ||
+    url.pathname.startsWith('/src/') ||
+    url.pathname.startsWith('/@') ||
+    url.pathname.includes('node_modules')
+  ) {
     return;
   }
 
-  // Network-first (no-store) for HTML navigation so deployments always load fresh assets
+  // Network-first for HTML navigation so fresh deploys always load immediately
   if (req.mode === 'navigate' || req.destination === 'document') {
     event.respondWith(
       fetch(new Request(req.url, { cache: 'no-store' }))
@@ -50,21 +56,18 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Stale-while-revalidate for JS/CSS/images; never cache HTML error pages as scripts/styles
+  // Network-first with cache fallback for JS/CSS/images so hashed assets always match fresh HTML
   event.respondWith(
-    caches.match(req).then((cached) => {
-      const fetchPromise = fetch(req)
-        .then((res) => {
-          const ct = res.headers.get('content-type') || '';
-          const isAsset = /\.(js|css|png|svg|webp|woff2?)$/i.test(url.pathname);
-          if (res && res.ok && !(isAsset && ct.includes('text/html'))) {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
-          }
-          return res;
-        })
-        .catch(() => cached);
-      return cached || fetchPromise;
-    })
+    fetch(req)
+      .then((res) => {
+        const ct = res.headers.get('content-type') || '';
+        const isAsset = /\.(js|css|png|svg|webp|woff2?)$/i.test(url.pathname);
+        if (res && res.ok && !(isAsset && ct.includes('text/html'))) {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+        }
+        return res;
+      })
+      .catch(() => caches.match(req))
   );
 });

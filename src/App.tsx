@@ -6,8 +6,8 @@
 import React, { useState, useEffect, useRef } from "react";
 import {
   Flame, Utensils, Camera, Barcode, Calendar, Scale, Bot, Settings,
-  HelpCircle, Plus, Trash2, RefreshCw, Droplet, Activity, Heart,
-  Sparkles, Send, Search, Download, X, Minus, CheckCircle2, Smartphone
+  HelpCircle, Plus, Trash2, RefreshCw, Droplet, Heart,
+  Sparkles, Send, Search, Download, X, Minus, CheckCircle2, Smartphone, User, UserPlus
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { PRODUCTS_DB, ProductItem, safeLoadJson, calculateDailyTargets } from "./data/products";
@@ -34,10 +34,12 @@ interface WeightEntry {
 }
 
 interface UserProfile {
+  id: string;
   name: string;
   age: number;
   gender: 'male' | 'female';
   height: number;
+  initialWeight: number;
   weight: number;
   targetWeight: number;
   activityLevel: 'sedentary' | 'light' | 'moderate' | 'active' | 'very_active';
@@ -93,30 +95,72 @@ export default function App() {
     }
   });
 
-  const [activeTab, setActiveTab] = useState<'diary' | 'scanner' | 'planner' | 'weight' | 'coach' | 'health' | 'support'>('diary');
+  const [activeTab, setActiveTab] = useState<'diary' | 'scanner' | 'weight' | 'coach' | 'user' | 'support'>('diary');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [showProfileModal, setShowProfileModal] = useState(false);
+  const [showNewProfileForm, setShowNewProfileForm] = useState(false);
 
-  const [profile, setProfile] = useState<UserProfile>(() =>
-    safeLoadJson<UserProfile>(
+  const defaultProfile: UserProfile = {
+    id: 'default-user',
+    name: "Олег",
+    age: 28,
+    gender: "male",
+    height: 180,
+    initialWeight: 79.5,
+    weight: 78,
+    targetWeight: 74,
+    activityLevel: "moderate",
+    goal: "lose",
+    calorieTarget: 2200,
+    proteinTarget: 150,
+    fatTarget: 70,
+    carbsTarget: 220,
+  };
+
+  const [profiles, setProfiles] = useState<UserProfile[]>(() => {
+    const savedList = safeLoadJson<UserProfile[]>(
+      'nutriai_profiles',
+      [],
+      (v) => Array.isArray(v) && v.length > 0
+    );
+    if (savedList.length > 0) {
+      return savedList.map((p, idx) => ({
+        ...defaultProfile,
+        ...p,
+        id: p.id || `profile-${idx + 1}`,
+        initialWeight: typeof p.initialWeight === 'number' ? p.initialWeight : p.weight,
+      }));
+    }
+    const legacy = safeLoadJson<Partial<UserProfile> | null>(
       'nutriai_profile',
-      {
-        name: "Олег",
-        age: 28,
-        gender: "male",
-        height: 180,
-        weight: 78,
-        targetWeight: 74,
-        activityLevel: "moderate",
-        goal: "lose",
-        calorieTarget: 2200,
-        proteinTarget: 150,
-        fatTarget: 70,
-        carbsTarget: 220,
-      },
-      (v): v is UserProfile => typeof v === 'object' && v !== null && typeof (v as UserProfile).calorieTarget === 'number'
-    )
-  );
+      null,
+      (v) => typeof v === 'object' && v !== null && typeof (v as UserProfile).calorieTarget === 'number'
+    );
+    if (legacy) {
+      return [{
+        ...defaultProfile,
+        ...legacy,
+        id: 'default-user',
+        initialWeight: typeof legacy.initialWeight === 'number' ? legacy.initialWeight : (legacy.weight || defaultProfile.initialWeight),
+      }];
+    }
+    return [defaultProfile];
+  });
+
+  const [activeProfileId, setActiveProfileId] = useState<string>(() => {
+    try {
+      return localStorage.getItem('nutriai_active_profile_id') || 'default-user';
+    } catch {
+      return 'default-user';
+    }
+  });
+
+  const profile: UserProfile = profiles.find((p) => p.id === activeProfileId) || profiles[0] || defaultProfile;
+
+  const setProfile = (updatedProfile: UserProfile) => {
+    setProfiles((prev) =>
+      prev.map((p) => (p.id === updatedProfile.id ? updatedProfile : p))
+    );
+  };
 
   const [selectedDate, setSelectedDate] = useState<string>(getTodayISO());
   const [meals, setMeals] = useState<MealItem[]>(() =>
@@ -230,8 +274,14 @@ export default function App() {
     try { localStorage.setItem('nutriai_theme', darkMode ? 'dark' : 'light'); } catch {}
   }, [darkMode]);
   useEffect(() => {
-    try { localStorage.setItem('nutriai_profile', JSON.stringify(profile)); } catch {}
-  }, [profile]);
+    try {
+      localStorage.setItem('nutriai_profiles', JSON.stringify(profiles));
+      localStorage.setItem('nutriai_profile', JSON.stringify(profile));
+    } catch {}
+  }, [profiles, profile]);
+  useEffect(() => {
+    try { localStorage.setItem('nutriai_active_profile_id', activeProfileId); } catch {}
+  }, [activeProfileId]);
   useEffect(() => {
     try { localStorage.setItem('nutriai_meals', JSON.stringify(meals)); } catch {}
   }, [meals]);
@@ -713,20 +763,62 @@ export default function App() {
   const handleSaveProfile = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
+    const weightVal = Math.max(20, Number(fd.get('weight') || profile.weight));
+    const initialWeightVal = Math.max(20, Number(fd.get('initialWeight') || profile.initialWeight));
     const updatedBase = {
-      name: String(fd.get('name') || profile.name),
-      age: Number(fd.get('age') || profile.age),
+      id: profile.id,
+      name: String(fd.get('name') || profile.name).trim() || profile.name,
+      age: Math.max(10, Number(fd.get('age') || profile.age)),
       gender: (fd.get('gender') as 'male' | 'female') || profile.gender,
-      height: Number(fd.get('height') || profile.height),
-      weight: Number(fd.get('weight') || profile.weight),
-      targetWeight: Number(fd.get('targetWeight') || profile.targetWeight),
+      height: Math.max(100, Number(fd.get('height') || profile.height)),
+      initialWeight: initialWeightVal,
+      weight: weightVal,
+      targetWeight: Math.max(20, Number(fd.get('targetWeight') || profile.targetWeight)),
       activityLevel: (fd.get('activityLevel') as UserProfile['activityLevel']) || profile.activityLevel,
       goal: (fd.get('goal') as UserProfile['goal']) || profile.goal,
     };
     const targets = calculateDailyTargets(updatedBase);
     setProfile({ ...updatedBase, ...targets });
-    setShowProfileModal(false);
-    showToast(`🎯 Норму оновлено: ${targets.calorieTarget} ккал/день`);
+    showToast(`🎯 Профіль "${updatedBase.name}" оновлено: ${targets.calorieTarget} ккал/день`);
+  };
+
+  const handleCreateProfile = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const fd = new FormData(e.currentTarget);
+    const initialW = Math.max(20, Number(fd.get('initialWeight') || 70));
+    const targetW = Math.max(20, Number(fd.get('targetWeight') || 65));
+    const newBase = {
+      id: `user-${Date.now()}`,
+      name: String(fd.get('name') || '').trim() || `Користувач ${profiles.length + 1}`,
+      age: Math.max(10, Number(fd.get('age') || 25)),
+      gender: (fd.get('gender') as 'male' | 'female') || 'male',
+      height: Math.max(100, Number(fd.get('height') || 175)),
+      initialWeight: initialW,
+      weight: initialW,
+      targetWeight: targetW,
+      activityLevel: (fd.get('activityLevel') as UserProfile['activityLevel']) || 'moderate',
+      goal: (fd.get('goal') as UserProfile['goal']) || (targetW < initialW ? 'lose' : targetW > initialW ? 'gain' : 'maintain'),
+    };
+    const targets = calculateDailyTargets(newBase);
+    const created: UserProfile = { ...newBase, ...targets };
+    setProfiles((prev) => [...prev, created]);
+    setActiveProfileId(created.id);
+    setShowNewProfileForm(false);
+    e.currentTarget.reset();
+    showToast(`✅ Профіль "${created.name}" створено! Норма: ${targets.calorieTarget} ккал/день`);
+  };
+
+  const handleDeleteProfile = (id: string) => {
+    if (profiles.length <= 1) {
+      showToast("⚠️ Має залишатися хоча б один профіль");
+      return;
+    }
+    const remaining = profiles.filter((p) => p.id !== id);
+    setProfiles(remaining);
+    if (activeProfileId === id && remaining[0]) {
+      setActiveProfileId(remaining[0].id);
+    }
+    showToast("🗑️ Профіль видалено");
   };
 
   const handleExportHealthData = () => {
@@ -829,12 +921,12 @@ export default function App() {
             <PWAInstallButton darkMode={darkMode} />
 
             <button
-              onClick={() => setShowProfileModal(true)}
+              onClick={() => setActiveTab('user')}
               className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border transition-all ${darkMode ? "bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700" : "bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200"}`}
-              title="Налаштування профілю та цілей"
+              title="Вкладка користувача, профілі та цілі"
             >
-              <Settings className="w-4 h-4 text-emerald-400" />
-              <span className="hidden md:inline">{profile.calorieTarget} ккал</span>
+              <User className="w-4 h-4 text-emerald-400" />
+              <span className="hidden md:inline">{profile.name} • {profile.calorieTarget} ккал</span>
             </button>
 
             <button
@@ -846,11 +938,11 @@ export default function App() {
             </button>
 
             <button
-              onClick={() => setActiveTab('health')}
+              onClick={() => setActiveTab('user')}
               className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border transition-all ${healthSynced ? (darkMode ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/30" : "bg-emerald-50 text-emerald-700 border-emerald-200") : (darkMode ? "bg-slate-800 text-slate-300 border-slate-700" : "bg-white text-slate-700 border-slate-200")}`}
+              title="Підключення здоров'я"
             >
               <Heart className={`w-4 h-4 ${healthSynced ? "text-rose-500 fill-rose-500" : ""}`} />
-              <span className="hidden lg:inline">Здоров&apos;я</span>
             </button>
           </div>
         </div>
@@ -862,10 +954,9 @@ export default function App() {
           {[
             { id: 'diary', label: 'Щоденник', icon: Utensils },
             { id: 'scanner', label: 'Штрих-код & Фото', icon: Camera },
-            { id: 'planner', label: 'План раціону', icon: Calendar },
             { id: 'weight', label: 'Вага & Графіки', icon: Scale },
             { id: 'coach', label: 'ШІ Дієтолог', icon: Bot },
-            { id: 'health', label: "Здоров'я", icon: Activity },
+            { id: 'user', label: 'Користувач', icon: User },
             { id: 'support', label: 'Підтримка', icon: HelpCircle },
           ].map((tab) => {
             const Icon = tab.icon;
@@ -959,7 +1050,7 @@ export default function App() {
                         {profile.goal === 'lose' ? 'Схуднення' : profile.goal === 'gain' ? 'Набір маси' : 'Підтримка ваги'}
                       </span>
                       <button
-                        onClick={() => setShowProfileModal(true)}
+                        onClick={() => setActiveTab('user')}
                         className="text-xs text-slate-400 hover:text-emerald-400 underline"
                       >
                         Змінити ціль
@@ -1472,123 +1563,7 @@ export default function App() {
           </div>
         )}
 
-        {/* ================= 3. MEAL PLANNER TAB ================= */}
-        {activeTab === 'planner' && (
-          <div className="space-y-8 animate-fadeIn">
-            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-              <div>
-                <h2 className="text-3xl font-extrabold tracking-tight">AI Планувальник раціону</h2>
-                <p className="text-slate-400 text-sm mt-1">Персоналізоване меню з рецептами під вашу норму ({profile.calorieTarget} ккал).</p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-3">
-                <select value={plannerGoal} onChange={(e) => setPlannerGoal(e.target.value)} className={`px-4 py-2.5 rounded-xl border text-sm font-semibold ${darkMode ? "bg-slate-900 border-slate-800 text-slate-200" : "bg-white border-slate-200 text-slate-800"}`}>
-                  <option value="Схуднення та рельєф">Схуднення та рельєф</option>
-                  <option value="Набір м'язової маси">Набір м&apos;язової маси</option>
-                  <option value="Здорове збалансоване харчування">Здорове харчування</option>
-                </select>
-                <select value={plannerDiet} onChange={(e) => setPlannerDiet(e.target.value)} className={`px-4 py-2.5 rounded-xl border text-sm font-semibold ${darkMode ? "bg-slate-900 border-slate-800 text-slate-200" : "bg-white border-slate-200 text-slate-800"}`}>
-                  <option value="Збалансована">Збалансована</option>
-                  <option value="Високобілкова">Високобілкова</option>
-                  <option value="Середземноморська">Середземноморська</option>
-                  <option value="Вегетаріанська">Вегетаріанська</option>
-                </select>
-
-                <button onClick={generateMealPlan} disabled={isGeneratingPlan} className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 text-white font-bold text-sm shadow-lg shadow-emerald-500/30 disabled:opacity-50">
-                  {isGeneratingPlan ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-                  <span>{mealPlan ? "Оновити (ШІ)" : "Створити план (ШІ)"}</span>
-                </button>
-                <button onClick={generateOfflineMealPlan} className={`flex items-center gap-2 px-4 py-2.5 rounded-xl border font-bold text-sm transition-all ${darkMode ? "bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700" : "bg-slate-100 border-slate-200 text-slate-800 hover:bg-slate-200"}`}>
-                  <Calendar className="w-4 h-4 text-teal-400" />
-                  <span>Базовий план (без ШІ)</span>
-                </button>
-              </div>
-            </div>
-
-            {renderStaticAiFallbackCard('planner')}
-
-            {isGeneratingPlan && (
-              <div className="p-12 rounded-3xl border bg-emerald-500/5 border-emerald-500/20 text-center space-y-3">
-                <RefreshCw className="w-10 h-10 animate-spin text-emerald-500 mx-auto" />
-                <h3 className="font-bold text-lg">ШІ створює ваше меню...</h3>
-              </div>
-            )}
-
-            {mealPlan && !isGeneratingPlan && (
-              <div className="space-y-6">
-                <div className={`p-6 rounded-3xl border flex flex-wrap items-center justify-between gap-6 ${darkMode ? "bg-slate-900 border-slate-800" : "bg-white border-slate-200"}`}>
-                  <div>
-                    <span className="text-xs font-bold text-emerald-400 uppercase tracking-wider">Денна ціль плану</span>
-                    <h3 className="text-xl font-extrabold mt-0.5">{mealPlan.totalCalories} ккал</h3>
-                  </div>
-                  <div className="flex gap-6 text-sm font-semibold">
-                    <div>Білки: <span className="text-blue-400">{mealPlan.totalProtein}г</span></div>
-                    <div>Жири: <span className="text-amber-400">{mealPlan.totalFat}г</span></div>
-                    <div>Вуглеводи: <span className="text-emerald-400">{mealPlan.totalCarbs}г</span></div>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                  {mealPlan.meals.map((meal, idx) => (
-                    <div key={idx} className={`p-6 rounded-3xl border shadow-lg flex flex-col justify-between ${darkMode ? "bg-slate-900 border-slate-800" : "bg-white border-slate-200"}`}>
-                      <div>
-                        <div className="flex justify-between items-center mb-3">
-                          <span className="px-3 py-1 rounded-full text-xs font-bold bg-emerald-500/20 text-emerald-400">
-                            {meal.type}
-                          </span>
-                          <span className="font-bold text-emerald-400">{meal.calories} ккал</span>
-                        </div>
-                        <h4 className="text-lg font-bold mb-2">{meal.title}</h4>
-                        <div className="flex gap-4 text-xs font-semibold text-slate-400 mb-4">
-                          <span>Білки: {meal.protein}г</span>
-                          <span>Жири: {meal.fat}г</span>
-                          <span>Вуглеводи: {meal.carbs}г</span>
-                        </div>
-                        <p className={`text-sm p-4 rounded-2xl border leading-relaxed ${darkMode ? "text-slate-300 bg-slate-800/40 border-slate-700/50" : "text-slate-700 bg-slate-50 border-slate-200"}`}>
-                          <strong>Рецепт:</strong> {meal.recipe}
-                        </p>
-                      </div>
-
-                      <button onClick={() => {
-                        const item: MealItem = {
-                          id: Date.now().toString() + idx,
-                          date: selectedDate,
-                          category: idx === 0 ? 'breakfast' : idx === 1 ? 'lunch' : idx === 2 ? 'dinner' : 'snack',
-                          name: meal.title,
-                          weight: 300,
-                          calories: meal.calories,
-                          protein: meal.protein,
-                          fat: meal.fat,
-                          carbs: meal.carbs,
-                          time: '12:00'
-                        };
-                        setMeals([item, ...meals]);
-                        showToast(`✅ Страву "${meal.title}" додано до щоденника!`);
-                      }} className="mt-6 w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm transition-all flex items-center justify-center gap-2">
-                        <Plus className="w-4 h-4" /> Додати до щоденника
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {!mealPlan && !isGeneratingPlan && (
-              <div className={`p-12 rounded-3xl border text-center space-y-4 ${darkMode ? "bg-slate-900 border-slate-800" : "bg-white border-slate-200"}`}>
-                <Calendar className="w-12 h-12 text-emerald-500 mx-auto" />
-                <h3 className="text-xl font-bold">Створіть свій персональний план</h3>
-                <div className="flex flex-wrap justify-center gap-3">
-                  <button onClick={generateMealPlan} className="px-6 py-3 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 text-white font-bold text-sm shadow-lg shadow-emerald-500/30">
-                    Згенерувати план (ШІ)
-                  </button>
-                  <button onClick={generateOfflineMealPlan} className={`px-6 py-3 rounded-2xl border font-bold text-sm ${darkMode ? "bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700" : "bg-slate-100 border-slate-200 text-slate-800 hover:bg-slate-200"}`}>
-                    Базовий план (без ШІ)
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
+        {/* (План раціону перенесено у вкладку Користувач) */}
 
         {/* ================= 4. WEIGHT & PROGRESS CHARTS TAB ================= */}
         {activeTab === 'weight' && (
@@ -1740,20 +1715,261 @@ export default function App() {
           </div>
         )}
 
-        {/* ================= 6. HEALTH APPS SYNC TAB ================= */}
-        {activeTab === 'health' && (
-          <div className="space-y-8 animate-fadeIn max-w-3xl mx-auto">
-            <div className="text-center space-y-2">
-              <h2 className="text-3xl font-extrabold tracking-tight">Інтеграція зі здоров&apos;ям</h2>
-              <p className="text-slate-400 text-sm">Синхронізація активності з Google Fit та Apple Health, а також експорт даних.</p>
+        {/* ================= 5. USER TAB (PROFILES + HEALTH SYNC + MEAL PLANNER) ================= */}
+        {activeTab === 'user' && (
+          <div className="space-y-8 animate-fadeIn max-w-5xl mx-auto">
+            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+              <div>
+                <h2 className="text-3xl font-extrabold tracking-tight">Кабінет користувача</h2>
+                <p className="text-slate-400 text-sm mt-1">Керуйте профілями, параметрами ваги, інтеграцією зі здоров&apos;ям та планом раціону.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowNewProfileForm(!showNewProfileForm)}
+                className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm shadow-lg shadow-emerald-600/25"
+              >
+                <UserPlus className="w-4 h-4" />
+                <span>{showNewProfileForm ? "Сховати форму" : "Новий профіль"}</span>
+              </button>
             </div>
 
-            <div className={`p-6 sm:p-8 rounded-3xl border shadow-xl space-y-6 ${darkMode ? "bg-slate-900 border-slate-800" : "bg-white border-slate-200"}`}>
+            {/* 1. Saved Profiles Switcher */}
+            <div className={`p-6 rounded-3xl border shadow-xl space-y-5 ${darkMode ? "bg-slate-900 border-slate-800" : "bg-white border-slate-200"}`}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-bold text-lg">Профілі користувачів ({profiles.length})</h3>
+                <span className="text-xs text-slate-400">Оберіть профіль або створіть новий</span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {profiles.map((p) => {
+                  const isCurrent = p.id === profile.id;
+                  return (
+                    <div
+                      key={p.id}
+                      onClick={() => setActiveProfileId(p.id)}
+                      className={`p-4 rounded-2xl border cursor-pointer transition-all flex flex-col justify-between gap-3 ${
+                        isCurrent
+                          ? darkMode
+                            ? "bg-emerald-950/35 border-emerald-500 shadow-lg shadow-emerald-500/10"
+                            : "bg-emerald-50 border-emerald-500 shadow-md"
+                          : darkMode
+                            ? "bg-slate-800/40 border-slate-700/70 hover:border-slate-600"
+                            : "bg-slate-50 border-slate-200 hover:border-slate-300"
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2.5">
+                          <div className={`w-9 h-9 rounded-xl flex items-center justify-center font-bold text-sm ${isCurrent ? "bg-emerald-500 text-white" : "bg-slate-700 text-slate-300"}`}>
+                            {p.name.slice(0, 1).toUpperCase()}
+                          </div>
+                          <div>
+                            <p className="font-bold text-sm">{p.name}</p>
+                            <p className="text-xs text-slate-400">{p.age} р. • {p.height} см</p>
+                          </div>
+                        </div>
+                        {profiles.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDeleteProfile(p.id);
+                            }}
+                            className="p-1.5 text-slate-500 hover:text-rose-400 transition-colors"
+                            title="Видалити профіль"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-1.5 text-[11px] font-semibold text-center">
+                        <div className={`p-1.5 rounded-lg ${darkMode ? "bg-slate-800/80" : "bg-white"}`}>
+                          <span className="text-slate-400 block">Старт</span>
+                          <span>{p.initialWeight} кг</span>
+                        </div>
+                        <div className={`p-1.5 rounded-lg ${darkMode ? "bg-slate-800/80" : "bg-white"}`}>
+                          <span className="text-slate-400 block">Зараз</span>
+                          <span className="text-emerald-400">{p.weight} кг</span>
+                        </div>
+                        <div className={`p-1.5 rounded-lg ${darkMode ? "bg-slate-800/80" : "bg-white"}`}>
+                          <span className="text-slate-400 block">Ціль</span>
+                          <span className="text-teal-400">{p.targetWeight} кг</span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-700/40">
+                        <span className="font-bold text-emerald-400">{p.calorieTarget} ккал/день</span>
+                        <span className="text-slate-400">{isCurrent ? "Активний" : "Обрати"}</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Create New Profile Form */}
+              {showNewProfileForm && (
+                <form onSubmit={handleCreateProfile} className={`p-5 rounded-2xl border space-y-4 ${darkMode ? "bg-slate-800/50 border-emerald-500/40" : "bg-emerald-50/50 border-emerald-300"}`}>
+                  <h4 className="font-bold text-base flex items-center gap-2">
+                    <UserPlus className="w-4 h-4 text-emerald-400" />
+                    <span>Створити новий профіль</span>
+                  </h4>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="text-xs font-semibold text-slate-400 mb-1 block">Ім&apos;я профілю</label>
+                      <input name="name" required placeholder="Наприклад: Марія" className={`w-full px-3.5 py-2 rounded-xl border text-sm ${darkMode ? "bg-slate-900 border-slate-700 text-white" : "bg-white border-slate-200"}`} />
+                    </div>
+                    <div>
+                      <label className="text-xs font-semibold text-slate-400 mb-1 block">Вік (років)</label>
+                      <input type="number" name="age" min={10} max={110} defaultValue={25} required className={`w-full px-3.5 py-2 rounded-xl border text-sm ${darkMode ? "bg-slate-900 border-slate-700 text-white" : "bg-white border-slate-200"}`} />
+                    </div>
+                    <div>
+                      <label className="text-xs font-semibold text-slate-400 mb-1 block">Стать</label>
+                      <select name="gender" defaultValue="female" className={`w-full px-3.5 py-2 rounded-xl border text-sm ${darkMode ? "bg-slate-900 border-slate-700 text-white" : "bg-white border-slate-200"}`}>
+                        <option value="female">Жіноча</option>
+                        <option value="male">Чоловіча</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="text-xs font-semibold text-slate-400 mb-1 block">Зріст (см)</label>
+                      <input type="number" name="height" min={100} max={230} defaultValue={170} required className={`w-full px-3.5 py-2 rounded-xl border text-sm ${darkMode ? "bg-slate-900 border-slate-700 text-white" : "bg-white border-slate-200"}`} />
+                    </div>
+                    <div>
+                      <label className="text-xs font-semibold text-slate-400 mb-1 block">Початкова вага (кг)</label>
+                      <input type="number" step="0.1" name="initialWeight" min={25} max={300} defaultValue={68} required className={`w-full px-3.5 py-2 rounded-xl border text-sm ${darkMode ? "bg-slate-900 border-slate-700 text-white" : "bg-white border-slate-200"}`} />
+                    </div>
+                    <div>
+                      <label className="text-xs font-semibold text-slate-400 mb-1 block">Ціль ваги (кг)</label>
+                      <input type="number" step="0.1" name="targetWeight" min={25} max={300} defaultValue={62} required className={`w-full px-3.5 py-2 rounded-xl border text-sm ${darkMode ? "bg-slate-900 border-slate-700 text-white" : "bg-white border-slate-200"}`} />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-xs font-semibold text-slate-400 mb-1 block">Мета</label>
+                      <select name="goal" defaultValue="lose" className={`w-full px-3.5 py-2 rounded-xl border text-sm ${darkMode ? "bg-slate-900 border-slate-700 text-white" : "bg-white border-slate-200"}`}>
+                        <option value="lose">Схуднення</option>
+                        <option value="maintain">Підтримка ваги</option>
+                        <option value="gain">Набір маси</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-xs font-semibold text-slate-400 mb-1 block">Рівень активності</label>
+                      <select name="activityLevel" defaultValue="moderate" className={`w-full px-3.5 py-2 rounded-xl border text-sm ${darkMode ? "bg-slate-900 border-slate-700 text-white" : "bg-white border-slate-200"}`}>
+                        <option value="sedentary">Сидячий спосіб життя</option>
+                        <option value="light">Легка активність (1-3 трен./тиждень)</option>
+                        <option value="moderate">Помірна активність (3-5 трен./тиждень)</option>
+                        <option value="active">Висока активність (щоденні трен.)</option>
+                        <option value="very_active">Дуже висока активність / спорт</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end gap-2">
+                    <button type="button" onClick={() => setShowNewProfileForm(false)} className="px-4 py-2 rounded-xl border border-slate-600 text-xs font-semibold">
+                      Скасувати
+                    </button>
+                    <button type="submit" className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs">
+                      Створити профіль
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+
+            {/* 2. Edit Active Profile Details */}
+            <div className={`p-6 rounded-3xl border shadow-xl space-y-5 ${darkMode ? "bg-slate-900 border-slate-800" : "bg-white border-slate-200"}`}>
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-2xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center">
+                    <Settings className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="font-bold text-lg">Параметри активного профілю: {profile.name}</h3>
+                    <p className="text-xs text-slate-400">
+                      Денна норма: <strong className="text-emerald-400">{profile.calorieTarget} ккал</strong> • Б: {profile.proteinTarget}г • Ж: {profile.fatTarget}г • В: {profile.carbsTarget}г
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <form key={profile.id} onSubmit={handleSaveProfile} className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="text-xs font-semibold text-slate-400 mb-1 block">Ім&apos;я</label>
+                    <input name="name" defaultValue={profile.name} className={`w-full px-3.5 py-2 rounded-xl border text-sm ${darkMode ? "bg-slate-800 border-slate-700 text-white" : "bg-slate-50 border-slate-200"}`} />
+                  </div>
+                  <div>
+                    <label className="text-xs font-semibold text-slate-400 mb-1 block">Вік (років)</label>
+                    <input type="number" name="age" min={10} max={110} defaultValue={profile.age} className={`w-full px-3.5 py-2 rounded-xl border text-sm ${darkMode ? "bg-slate-800 border-slate-700 text-white" : "bg-slate-50 border-slate-200"}`} />
+                  </div>
+                  <div>
+                    <label className="text-xs font-semibold text-slate-400 mb-1 block">Стать</label>
+                    <select name="gender" defaultValue={profile.gender} className={`w-full px-3.5 py-2 rounded-xl border text-sm ${darkMode ? "bg-slate-800 border-slate-700 text-white" : "bg-slate-50 border-slate-200"}`}>
+                      <option value="male">Чоловіча</option>
+                      <option value="female">Жіноча</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div>
+                    <label className="text-xs font-semibold text-slate-400 mb-1 block">Зріст (см)</label>
+                    <input type="number" name="height" min={100} max={230} defaultValue={profile.height} className={`w-full px-3.5 py-2 rounded-xl border text-sm ${darkMode ? "bg-slate-800 border-slate-700 text-white" : "bg-slate-50 border-slate-200"}`} />
+                  </div>
+                  <div>
+                    <label className="text-xs font-semibold text-slate-400 mb-1 block">Початкова вага (кг)</label>
+                    <input type="number" step="0.1" name="initialWeight" min={25} max={300} defaultValue={profile.initialWeight} className={`w-full px-3.5 py-2 rounded-xl border text-sm ${darkMode ? "bg-slate-800 border-slate-700 text-white" : "bg-slate-50 border-slate-200"}`} />
+                  </div>
+                  <div>
+                    <label className="text-xs font-semibold text-slate-400 mb-1 block">Поточна вага (кг)</label>
+                    <input type="number" step="0.1" name="weight" min={25} max={300} defaultValue={profile.weight} className={`w-full px-3.5 py-2 rounded-xl border text-sm ${darkMode ? "bg-slate-800 border-slate-700 text-white" : "bg-slate-50 border-slate-200"}`} />
+                  </div>
+                  <div>
+                    <label className="text-xs font-semibold text-slate-400 mb-1 block">Ціль ваги (кг)</label>
+                    <input type="number" step="0.1" name="targetWeight" min={25} max={300} defaultValue={profile.targetWeight} className={`w-full px-3.5 py-2 rounded-xl border text-sm ${darkMode ? "bg-slate-800 border-slate-700 text-white" : "bg-slate-50 border-slate-200"}`} />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-xs font-semibold text-slate-400 mb-1 block">Мета</label>
+                    <select name="goal" defaultValue={profile.goal} className={`w-full px-3.5 py-2 rounded-xl border text-sm ${darkMode ? "bg-slate-800 border-slate-700 text-white" : "bg-slate-50 border-slate-200"}`}>
+                      <option value="lose">Схуднення</option>
+                      <option value="maintain">Підтримка ваги</option>
+                      <option value="gain">Набір маси</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-xs font-semibold text-slate-400 mb-1 block">Рівень активності</label>
+                    <select name="activityLevel" defaultValue={profile.activityLevel} className={`w-full px-3.5 py-2 rounded-xl border text-sm ${darkMode ? "bg-slate-800 border-slate-700 text-white" : "bg-slate-50 border-slate-200"}`}>
+                      <option value="sedentary">Сидячий спосіб життя</option>
+                      <option value="light">Легка активність (1-3 тренування/тиждень)</option>
+                      <option value="moderate">Помірна активність (3-5 тренувань/тиждень)</option>
+                      <option value="active">Висока активність (щоденні тренування)</option>
+                      <option value="very_active">Дуже висока активність / спорт</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="flex justify-end">
+                  <button type="submit" className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm shadow-lg">
+                    Зберегти та перерахувати норму
+                  </button>
+                </div>
+              </form>
+            </div>
+
+            {/* 3. Health Apps Sync (Moved from Health tab) */}
+            <div className={`p-6 rounded-3xl border shadow-xl space-y-6 ${darkMode ? "bg-slate-900 border-slate-800" : "bg-white border-slate-200"}`}>
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div className="flex items-center gap-4">
-                  <div className="w-14 h-14 rounded-2xl bg-rose-500/20 text-rose-500 flex items-center justify-center font-bold text-2xl">❤️</div>
+                  <div className="w-12 h-12 rounded-2xl bg-rose-500/20 text-rose-500 flex items-center justify-center font-bold text-xl">❤️</div>
                   <div>
-                    <h3 className="font-extrabold text-xl">Apple Health &amp; Google Fit</h3>
+                    <h3 className="font-extrabold text-lg">Підключення здоров&apos;я (Apple Health &amp; Google Fit)</h3>
                     <p className="text-xs text-slate-400 mt-0.5">
                       Статус: {healthSynced ? 'Активна синхронізація' : 'Не підключено'}
                     </p>
@@ -1765,14 +1981,14 @@ export default function App() {
                     setHealthSynced(!healthSynced);
                     showToast(healthSynced ? "🔌 Синхронізацію вимкнено" : "🚀 Інтеграцію з трекерами здоров'я ввімкнено!");
                   }}
-                  className={`px-6 py-3 rounded-2xl font-bold text-sm transition-all shadow-lg ${healthSynced ? "bg-rose-600 hover:bg-rose-500 text-white" : "bg-emerald-600 hover:bg-emerald-500 text-white"}`}
+                  className={`px-5 py-2.5 rounded-2xl font-bold text-sm transition-all shadow-lg ${healthSynced ? "bg-rose-600 hover:bg-rose-500 text-white" : "bg-emerald-600 hover:bg-emerald-500 text-white"}`}
                 >
                   {healthSynced ? "Відключити" : "Підключити"}
                 </button>
               </div>
 
               {healthSynced && (
-                <div className="space-y-5 pt-4 border-t border-slate-800">
+                <div className="space-y-4 pt-4 border-t border-slate-800">
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     <div className={`p-4 rounded-2xl border ${darkMode ? "bg-slate-800/50 border-slate-700" : "bg-slate-50 border-slate-200"}`}>
                       <label className="text-xs text-slate-400 font-semibold block mb-1">Кроки сьогодні</label>
@@ -1819,6 +2035,122 @@ export default function App() {
                   <Download className="w-4 h-4" /> Експортувати JSON
                 </button>
               </div>
+            </div>
+
+            {/* 4. Meal Planner (Moved from Planner tab) */}
+            <div className={`p-6 rounded-3xl border shadow-xl space-y-6 ${darkMode ? "bg-slate-900 border-slate-800" : "bg-white border-slate-200"}`}>
+              <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                <div>
+                  <h3 className="text-2xl font-extrabold tracking-tight">План раціону</h3>
+                  <p className="text-slate-400 text-sm mt-1">Меню з рецептами під норму активного профілю ({profile.calorieTarget} ккал).</p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <select value={plannerGoal} onChange={(e) => setPlannerGoal(e.target.value)} className={`px-3.5 py-2 rounded-xl border text-xs font-semibold ${darkMode ? "bg-slate-800 border-slate-700 text-slate-200" : "bg-slate-50 border-slate-200 text-slate-800"}`}>
+                    <option value="Схуднення та рельєф">Схуднення та рельєф</option>
+                    <option value="Набір м'язової маси">Набір м&apos;язової маси</option>
+                    <option value="Здорове збалансоване харчування">Здорове харчування</option>
+                  </select>
+                  <select value={plannerDiet} onChange={(e) => setPlannerDiet(e.target.value)} className={`px-3.5 py-2 rounded-xl border text-xs font-semibold ${darkMode ? "bg-slate-800 border-slate-700 text-slate-200" : "bg-slate-50 border-slate-200 text-slate-800"}`}>
+                    <option value="Збалансована">Збалансована</option>
+                    <option value="Високобілкова">Високобілкова</option>
+                    <option value="Середземноморська">Середземноморська</option>
+                    <option value="Вегетаріанська">Вегетаріанська</option>
+                  </select>
+
+                  <button onClick={generateMealPlan} disabled={isGeneratingPlan} className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 text-white font-bold text-xs shadow-lg shadow-emerald-500/30 disabled:opacity-50">
+                    {isGeneratingPlan ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                    <span>{mealPlan ? "Оновити (ШІ)" : "Створити (ШІ)"}</span>
+                  </button>
+                  <button onClick={generateOfflineMealPlan} className={`flex items-center gap-1.5 px-4 py-2 rounded-xl border font-bold text-xs transition-all ${darkMode ? "bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700" : "bg-slate-100 border-slate-200 text-slate-800 hover:bg-slate-200"}`}>
+                    <Calendar className="w-3.5 h-3.5 text-teal-400" />
+                    <span>Базовий план (без ШІ)</span>
+                  </button>
+                </div>
+              </div>
+
+              {renderStaticAiFallbackCard('planner')}
+
+              {isGeneratingPlan && (
+                <div className="p-10 rounded-2xl border bg-emerald-500/5 border-emerald-500/20 text-center space-y-3">
+                  <RefreshCw className="w-8 h-8 animate-spin text-emerald-500 mx-auto" />
+                  <h4 className="font-bold text-base">ШІ створює ваше меню...</h4>
+                </div>
+              )}
+
+              {mealPlan && !isGeneratingPlan && (
+                <div className="space-y-5">
+                  <div className={`p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-4 ${darkMode ? "bg-slate-800/50 border-slate-700" : "bg-slate-50 border-slate-200"}`}>
+                    <div>
+                      <span className="text-xs font-bold text-emerald-400 uppercase tracking-wider">Денна ціль плану</span>
+                      <h4 className="text-lg font-extrabold">{mealPlan.totalCalories} ккал</h4>
+                    </div>
+                    <div className="flex gap-5 text-xs font-semibold">
+                      <div>Білки: <span className="text-blue-400">{mealPlan.totalProtein}г</span></div>
+                      <div>Жири: <span className="text-amber-400">{mealPlan.totalFat}г</span></div>
+                      <div>Вуглеводи: <span className="text-emerald-400">{mealPlan.totalCarbs}г</span></div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {mealPlan.meals.map((meal, idx) => (
+                      <div key={idx} className={`p-5 rounded-2xl border flex flex-col justify-between ${darkMode ? "bg-slate-800/40 border-slate-700/70" : "bg-slate-50 border-slate-200"}`}>
+                        <div>
+                          <div className="flex justify-between items-center mb-2">
+                            <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-500/20 text-emerald-400">
+                              {meal.type}
+                            </span>
+                            <span className="font-bold text-emerald-400 text-sm">{meal.calories} ккал</span>
+                          </div>
+                          <h5 className="text-base font-bold mb-1.5">{meal.title}</h5>
+                          <div className="flex gap-3 text-xs font-semibold text-slate-400 mb-3">
+                            <span>Білки: {meal.protein}г</span>
+                            <span>Жири: {meal.fat}г</span>
+                            <span>Вуглеводи: {meal.carbs}г</span>
+                          </div>
+                          <p className={`text-xs p-3 rounded-xl border leading-relaxed ${darkMode ? "text-slate-300 bg-slate-900/50 border-slate-700/50" : "text-slate-700 bg-white border-slate-200"}`}>
+                            <strong>Рецепт:</strong> {meal.recipe}
+                          </p>
+                        </div>
+
+                        <button onClick={() => {
+                          const item: MealItem = {
+                            id: Date.now().toString() + idx,
+                            date: selectedDate,
+                            category: idx === 0 ? 'breakfast' : idx === 1 ? 'lunch' : idx === 2 ? 'dinner' : 'snack',
+                            name: meal.title,
+                            weight: 300,
+                            calories: meal.calories,
+                            protein: meal.protein,
+                            fat: meal.fat,
+                            carbs: meal.carbs,
+                            time: '12:00'
+                          };
+                          setMeals([item, ...meals]);
+                          showToast(`✅ Страву "${meal.title}" додано до щоденника!`);
+                        }} className="mt-4 w-full py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs transition-all flex items-center justify-center gap-1.5">
+                          <Plus className="w-3.5 h-3.5" /> Додати до щоденника
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {!mealPlan && !isGeneratingPlan && (
+                <div className={`p-8 rounded-2xl border text-center space-y-3 ${darkMode ? "bg-slate-800/30 border-slate-700/60" : "bg-slate-50 border-slate-200"}`}>
+                  <Calendar className="w-10 h-10 text-emerald-500 mx-auto" />
+                  <h4 className="text-base font-bold">Створіть свій персональний план</h4>
+                  <div className="flex flex-wrap justify-center gap-3">
+                    <button onClick={generateMealPlan} className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 text-white font-bold text-xs shadow-lg shadow-emerald-500/30">
+                      Згенерувати план (ШІ)
+                    </button>
+                    <button onClick={generateOfflineMealPlan} className={`px-5 py-2.5 rounded-xl border font-bold text-xs ${darkMode ? "bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700" : "bg-white border-slate-200 text-slate-800 hover:bg-slate-100"}`}>
+                      Базовий план (без ШІ)
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -1949,79 +2281,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Profile & Calorie Target Calculator Modal */}
-      {showProfileModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto">
-          <div className={`w-full max-w-lg p-6 sm:p-8 rounded-3xl border shadow-2xl ${darkMode ? "bg-slate-900 border-slate-800 text-white" : "bg-white border-slate-200 text-slate-900"}`}>
-            <div className="flex justify-between items-center mb-5">
-              <h3 className="text-xl font-bold">Калькулятор норми калорій та БЖВ</h3>
-              <button onClick={() => setShowProfileModal(false)} className="p-2 text-slate-400 hover:text-white">✕</button>
-            </div>
-
-            <form onSubmit={handleSaveProfile} className="space-y-4">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-xs font-semibold text-slate-400 mb-1 block">Ім&apos;я</label>
-                  <input name="name" defaultValue={profile.name} className={`w-full px-3.5 py-2 rounded-xl border text-sm ${darkMode ? "bg-slate-800 border-slate-700" : "bg-slate-50 border-slate-200"}`} />
-                </div>
-                <div>
-                  <label className="text-xs font-semibold text-slate-400 mb-1 block">Стать</label>
-                  <select name="gender" defaultValue={profile.gender} className={`w-full px-3.5 py-2 rounded-xl border text-sm ${darkMode ? "bg-slate-800 border-slate-700" : "bg-slate-50 border-slate-200"}`}>
-                    <option value="male">Чоловіча</option>
-                    <option value="female">Жіноча</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-3 gap-3">
-                <div>
-                  <label className="text-xs font-semibold text-slate-400 mb-1 block">Вік</label>
-                  <input type="number" name="age" defaultValue={profile.age} className={`w-full px-3 py-2 rounded-xl border text-sm ${darkMode ? "bg-slate-800 border-slate-700" : "bg-slate-50 border-slate-200"}`} />
-                </div>
-                <div>
-                  <label className="text-xs font-semibold text-slate-400 mb-1 block">Зріст (см)</label>
-                  <input type="number" name="height" defaultValue={profile.height} className={`w-full px-3 py-2 rounded-xl border text-sm ${darkMode ? "bg-slate-800 border-slate-700" : "bg-slate-50 border-slate-200"}`} />
-                </div>
-                <div>
-                  <label className="text-xs font-semibold text-slate-400 mb-1 block">Вага (кг)</label>
-                  <input type="number" step="0.1" name="weight" defaultValue={profile.weight} className={`w-full px-3 py-2 rounded-xl border text-sm ${darkMode ? "bg-slate-800 border-slate-700" : "bg-slate-50 border-slate-200"}`} />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-xs font-semibold text-slate-400 mb-1 block">Цільова вага (кг)</label>
-                  <input type="number" step="0.1" name="targetWeight" defaultValue={profile.targetWeight} className={`w-full px-3 py-2 rounded-xl border text-sm ${darkMode ? "bg-slate-800 border-slate-700" : "bg-slate-50 border-slate-200"}`} />
-                </div>
-                <div>
-                  <label className="text-xs font-semibold text-slate-400 mb-1 block">Мета</label>
-                  <select name="goal" defaultValue={profile.goal} className={`w-full px-3 py-2 rounded-xl border text-sm ${darkMode ? "bg-slate-800 border-slate-700" : "bg-slate-50 border-slate-200"}`}>
-                    <option value="lose">Схуднення</option>
-                    <option value="maintain">Підтримка ваги</option>
-                    <option value="gain">Набір маси</option>
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label className="text-xs font-semibold text-slate-400 mb-1 block">Рівень активності</label>
-                <select name="activityLevel" defaultValue={profile.activityLevel} className={`w-full px-3.5 py-2 rounded-xl border text-sm ${darkMode ? "bg-slate-800 border-slate-700" : "bg-slate-50 border-slate-200"}`}>
-                  <option value="sedentary">Сидячий спосіб життя</option>
-                  <option value="light">Легка активність (1-3 тренування/тиждень)</option>
-                  <option value="moderate">Помірна активність (3-5 тренувань/тиждень)</option>
-                  <option value="active">Висока активність (щоденні тренування)</option>
-                  <option value="very_active">Дуже висока активність / спорт</option>
-                </select>
-              </div>
-
-              <div className="flex justify-end gap-3 pt-3">
-                <button type="button" onClick={() => setShowProfileModal(false)} className="px-5 py-2.5 rounded-xl border border-slate-700 text-slate-300 font-semibold text-sm">Скасувати</button>
-                <button type="submit" className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm shadow-lg">Перерахувати норму</button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      {/* Редагування профілю тепер у вкладці Користувач */}
 
       {/* Manual Add Meal Modal */}
       {showAddModal && (
