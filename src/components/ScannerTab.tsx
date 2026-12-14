@@ -1,0 +1,859 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Barcode,
+  Camera,
+  Minus,
+  Plus,
+  RefreshCw,
+  Search,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { PRODUCTS_DB, ProductItem } from '../data/products';
+import {
+  AiFoodResult,
+  CATEGORY_LABELS,
+  MealItem,
+  toFiniteNumber,
+} from '../types';
+import { AiUnavailableBanner } from './AiUnavailableBanner';
+
+interface ScannerTabProps {
+  darkMode: boolean;
+  staticAiUnavailable: boolean;
+  onPostAi: <T>(endpoint: string, payload: unknown) => Promise<T>;
+  onAddMeal: (meal: Omit<MealItem, 'id' | 'date' | 'time'>) => void;
+  onShowToast: (msg: string) => void;
+}
+
+function resizeImageDataUrl(dataUrl: string, maxDim = 1280): Promise<string> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const { width, height } = img;
+      if (width <= maxDim && height <= maxDim) {
+        resolve(dataUrl);
+        return;
+      }
+      const scale = maxDim / Math.max(width, height);
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(width * scale);
+      canvas.height = Math.round(height * scale);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve(dataUrl);
+        return;
+      }
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      resolve(canvas.toDataURL('image/jpeg', 0.82));
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
+}
+
+const ScannerTab: React.FC<ScannerTabProps> = ({
+  darkMode,
+  staticAiUnavailable,
+  onPostAi,
+  onAddMeal,
+  onShowToast,
+}) => {
+  const [scanningImage, setScanningImage] = useState<string | null>(null);
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [aiAnalysisResult, setAiAnalysisResult] = useState<AiFoodResult | null>(null);
+  const [aiAdjustedWeight, setAiAdjustedWeight] = useState<number>(200);
+  const [aiMealCategory, setAiMealCategory] = useState<MealItem['category']>('lunch');
+  const [foodDescription, setFoodDescription] = useState('');
+
+  const [showLiveCamera, setShowLiveCamera] = useState(false);
+  const [cameraMode, setCameraMode] = useState<'food' | 'barcode'>('food');
+  const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
+  const [barcodeDetectorSupported, setBarcodeDetectorSupported] = useState(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const cameraStreamRef = useRef<MediaStream | null>(null);
+
+  const [barcodeQuery, setBarcodeQuery] = useState('');
+  const [catalogFilter, setCatalogFilter] = useState<'all' | 'dish' | 'product'>('all');
+  const [isSearchingBarcode, setIsSearchingBarcode] = useState(false);
+  const [scannedProduct, setScannedProduct] = useState<ProductItem | null>(null);
+  const [scannedWeight, setScannedWeight] = useState<number>(100);
+  const [scannedCategory, setScannedCategory] = useState<MealItem['category']>('snack');
+  const barcodeInputRef = useRef<HTMLInputElement | null>(null);
+
+  const stopCamera = useCallback(() => {
+    const activeStream = cameraStreamRef.current;
+    if (activeStream) {
+      activeStream.getTracks().forEach((track) => track.stop());
+      cameraStreamRef.current = null;
+    }
+    setCameraStream(null);
+    setShowLiveCamera(false);
+  }, []);
+
+  useEffect(() => {
+    if (showLiveCamera && cameraStream && videoRef.current) {
+      videoRef.current.srcObject = cameraStream;
+      videoRef.current.play().catch(() => {});
+    }
+  }, [showLiveCamera, cameraStream]);
+
+  useEffect(() => {
+    return () => {
+      if (cameraStreamRef.current) {
+        cameraStreamRef.current.getTracks().forEach((t) => t.stop());
+        cameraStreamRef.current = null;
+      }
+    };
+  }, []);
+
+  const analyzeFoodWithAI = useCallback(
+    async (imageBase64?: string, desc?: string) => {
+      setIsAnalyzing(true);
+      setAiAnalysisResult(null);
+      try {
+        const data = await onPostAi<AiFoodResult>('/api/analyze-food', {
+          imageBase64,
+          description: desc,
+        });
+        setAiAnalysisResult(data);
+        setAiAdjustedWeight(Math.max(1, Math.round(data.weightGrams || 200)));
+        onShowToast('✨ ШІ успішно розпізнав страву!');
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : 'Помилка аналізу';
+        onShowToast('❌ ' + message);
+      } finally {
+        setIsAnalyzing(false);
+      }
+    },
+    [onPostAi, onShowToast]
+  );
+
+  const handleBarcodeSearch = useCallback(
+    async (query: string) => {
+      const clean = query.trim();
+      if (!clean) return;
+
+      const lower = clean.toLowerCase();
+      const localMatch = PRODUCTS_DB.find(
+        (p) =>
+          p.barcode === clean ||
+          p.name.toLowerCase().includes(lower) ||
+          (p.brand && p.brand.toLowerCase().includes(lower))
+      );
+      if (localMatch) {
+        setScannedProduct(localMatch);
+        setScannedWeight(localMatch.defaultWeight);
+        onShowToast(`📦 Знайдено: ${localMatch.name}`);
+        return;
+      }
+
+      if (/^\d{8,14}$/.test(clean)) {
+        setIsSearchingBarcode(true);
+        try {
+          const resp = await fetch(`https://world.openfoodfacts.org/api/v2/product/${clean}.json`);
+          if (resp.ok) {
+            const json = await resp.json();
+            if (json.status === 1 && json.product) {
+              const p = json.product;
+              const n = p.nutriments || {};
+              const kcal100 =
+                Number(n['energy-kcal_100g'] || (n['energy_100g'] ? n['energy_100g'] / 4.184 : 0)) || 0;
+              const foundProduct: ProductItem = {
+                barcode: clean,
+                name: p.product_name_uk || p.product_name || p.generic_name || `Продукт #${clean}`,
+                brand: p.brands || undefined,
+                caloriesPer100g: Math.round(kcal100),
+                proteinPer100g: Math.round((Number(n.proteins_100g) || 0) * 10) / 10,
+                fatPer100g: Math.round((Number(n.fat_100g) || 0) * 10) / 10,
+                carbsPer100g: Math.round((Number(n.carbohydrates_100g) || 0) * 10) / 10,
+                defaultWeight: 100,
+              };
+              setScannedProduct(foundProduct);
+              setScannedWeight(100);
+              onShowToast(`📦 Знайдено в OpenFoodFacts: ${foundProduct.name}`);
+              return;
+            }
+          }
+          onShowToast('⚠️ Товар з цим штрих-кодом не знайдено. Можете обрати зі списку або додати вручну.');
+        } catch {
+          onShowToast("⚠️ Немає зв'язку з базою OpenFoodFacts. Оберіть продукт із локального списку.");
+        } finally {
+          setIsSearchingBarcode(false);
+        }
+        return;
+      }
+
+      onShowToast('⚠️ Продукт не знайдено в базі. Спробуйте іншу назву або введіть штрих-код.');
+    },
+    [onShowToast]
+  );
+
+  useEffect(() => {
+    if (!showLiveCamera || cameraMode !== 'barcode' || !cameraStream) return;
+
+    const BarcodeDetectorCtor = (window as unknown as { BarcodeDetector?: any }).BarcodeDetector;
+    if (!BarcodeDetectorCtor) {
+      setBarcodeDetectorSupported(false);
+      return;
+    }
+    setBarcodeDetectorSupported(true);
+
+    let active = true;
+    let detector: any = null;
+    try {
+      detector = new BarcodeDetectorCtor({
+        formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'],
+      });
+    } catch {
+      setBarcodeDetectorSupported(false);
+      return;
+    }
+
+    const interval = window.setInterval(async () => {
+      if (!active || !videoRef.current || videoRef.current.readyState < 2) return;
+      try {
+        const codes = await detector.detect(videoRef.current);
+        if (codes && codes.length > 0 && codes[0].rawValue) {
+          const detectedCode = String(codes[0].rawValue);
+          active = false;
+          stopCamera();
+          setBarcodeQuery(detectedCode);
+          handleBarcodeSearch(detectedCode);
+        }
+      } catch {
+        // Ignore single frame detection error
+      }
+    }, 450);
+
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
+  }, [showLiveCamera, cameraMode, cameraStream, stopCamera, handleBarcodeSearch]);
+
+  const startCamera = async (mode: 'food' | 'barcode') => {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      onShowToast("⚠️ Браузер не підтримує прямий доступ до камери. Використайте кнопку 'Фото з телефону'.");
+      return;
+    }
+    setCameraMode(mode);
+    setShowLiveCamera(true);
+    try {
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' } },
+        });
+      } catch {
+        stream = await navigator.mediaDevices.getUserMedia({ video: true });
+      }
+      cameraStreamRef.current = stream;
+      setCameraStream(stream);
+    } catch {
+      onShowToast("⚠️ Камера заблокована браузером. Скористайтеся кнопкою 'Фото з телефону'.");
+      setShowLiveCamera(false);
+    }
+  };
+
+  const capturePhoto = async () => {
+    if (!videoRef.current) return;
+    const video = videoRef.current;
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth || 640;
+    canvas.height = video.videoHeight || 480;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const rawUrl = canvas.toDataURL('image/jpeg', 0.85);
+      stopCamera();
+      const optimized = await resizeImageDataUrl(rawUrl, 1280);
+      setScanningImage(optimized);
+      if (cameraMode === 'food') {
+        analyzeFoodWithAI(optimized, '');
+      } else {
+        analyzeFoodWithAI(
+          optimized,
+          'На фото продукт або етикетка зі штрих-кодом. Визнач назву продукту, приблизну вагу, калорії та БЖВ.'
+        );
+      }
+    }
+  };
+
+  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const base64 = reader.result as string;
+      const optimized = await resizeImageDataUrl(base64, 1280);
+      setScanningImage(optimized);
+      analyzeFoodWithAI(optimized, '');
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  const filteredProducts = useMemo(() => {
+    const trimmed = barcodeQuery.trim();
+    const q = trimmed.toLowerCase();
+    return PRODUCTS_DB.filter((p) => {
+      if (catalogFilter !== 'all' && (p.kind || 'product') !== catalogFilter) return false;
+      if (!q) return true;
+      return (
+        p.name.toLowerCase().includes(q) ||
+        p.barcode.includes(trimmed) ||
+        (p.brand && p.brand.toLowerCase().includes(q))
+      );
+    }).slice(0, trimmed ? 25 : 10);
+  }, [barcodeQuery, catalogFilter]);
+
+  const adjustedAi = useMemo(() => {
+    if (!aiAnalysisResult) return { calories: 0, protein: 0, fat: 0, carbs: 0 };
+    const baseWeight = Math.max(1, aiAnalysisResult.weightGrams || 100);
+    const factor = Math.max(0, aiAdjustedWeight) / baseWeight;
+    return {
+      calories: Math.round((aiAnalysisResult.calories || 0) * factor),
+      protein: Math.round((aiAnalysisResult.protein || 0) * factor * 10) / 10,
+      fat: Math.round((aiAnalysisResult.fat || 0) * factor * 10) / 10,
+      carbs: Math.round((aiAnalysisResult.carbs || 0) * factor * 10) / 10,
+    };
+  }, [aiAnalysisResult, aiAdjustedWeight]);
+
+  const adjustedScanned = useMemo(() => {
+    if (!scannedProduct) return { calories: 0, protein: 0, fat: 0, carbs: 0 };
+    const factor = Math.max(0, scannedWeight) / 100;
+    return {
+      calories: Math.round(scannedProduct.caloriesPer100g * factor),
+      protein: Math.round(scannedProduct.proteinPer100g * factor * 10) / 10,
+      fat: Math.round(scannedProduct.fatPer100g * factor * 10) / 10,
+      carbs: Math.round(scannedProduct.carbsPer100g * factor * 10) / 10,
+    };
+  }, [scannedProduct, scannedWeight]);
+
+  const addAiResultToDiary = () => {
+    if (!aiAnalysisResult) return;
+    const weight = Math.max(1, aiAdjustedWeight);
+    const name = aiAnalysisResult.name || 'Страва з фото';
+    onAddMeal({
+      category: aiMealCategory,
+      name,
+      weight,
+      calories: adjustedAi.calories,
+      protein: adjustedAi.protein,
+      fat: adjustedAi.fat,
+      carbs: adjustedAi.carbs,
+    });
+    onShowToast(`✅ "${name}" (${weight}г) додано до щоденника!`);
+    setAiAnalysisResult(null);
+    setScanningImage(null);
+  };
+
+  const addScannedToDiary = () => {
+    if (!scannedProduct) return;
+    const weight = Math.max(1, scannedWeight);
+    onAddMeal({
+      category: scannedCategory,
+      name: scannedProduct.brand ? `${scannedProduct.name} (${scannedProduct.brand})` : scannedProduct.name,
+      weight,
+      calories: adjustedScanned.calories,
+      protein: adjustedScanned.protein,
+      fat: adjustedScanned.fat,
+      carbs: adjustedScanned.carbs,
+    });
+    onShowToast(`✅ "${scannedProduct.name}" (${weight}г) додано!`);
+    setScannedProduct(null);
+    setBarcodeQuery('');
+  };
+
+  return (
+    <div className="space-y-8 animate-fadeIn max-w-5xl mx-auto">
+      <div className="text-center space-y-2">
+        <h2 className="text-3xl font-extrabold tracking-tight">Сканер штрих-кодів та Фото-розпізнавання</h2>
+        <p className="text-slate-400 text-sm max-w-2xl mx-auto">
+          Швидкий пошук за штрих-кодом або назвою (працює без ШІ), а також розпізнавання страв по фото з точним корегуванням ваги.
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+        <div
+          className={`p-6 rounded-3xl border shadow-xl space-y-5 ${
+            darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <div className="w-11 h-11 rounded-2xl bg-teal-500/20 text-teal-400 flex items-center justify-center">
+                <Barcode className="w-6 h-6" />
+              </div>
+              <div>
+                <h3 className="font-bold text-lg">Штрих-код і база страв</h3>
+                <p className="text-xs text-slate-400">Готові страви + OpenFoodFacts (без ШІ)</p>
+              </div>
+            </div>
+
+            <button
+              onClick={() => startCamera('barcode')}
+              className="px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-md"
+            >
+              <Camera className="w-4 h-4" /> Камера
+            </button>
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleBarcodeSearch(barcodeQuery);
+            }}
+            className="flex gap-2"
+          >
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+              <input
+                ref={barcodeInputRef}
+                type="text"
+                placeholder="Штрих-код (EAN) або назва страви / продукту..."
+                value={barcodeQuery}
+                onChange={(e) => setBarcodeQuery(e.target.value)}
+                className={`w-full pl-10 pr-4 py-2.5 rounded-xl border text-sm ${
+                  darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
+                }`}
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={isSearchingBarcode || !barcodeQuery.trim()}
+              className="px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-semibold text-sm disabled:opacity-50"
+            >
+              {isSearchingBarcode ? '...' : 'Знайти'}
+            </button>
+          </form>
+
+          {scannedProduct && (
+            <div
+              className={`p-5 rounded-2xl border space-y-4 ${
+                darkMode ? 'bg-teal-950/30 border-teal-500/40' : 'bg-teal-50 border-teal-300'
+              }`}
+            >
+              <div className="flex justify-between items-start gap-3">
+                <div>
+                  <span className="text-xs font-bold text-teal-400">
+                    {scannedProduct.kind === 'dish' || scannedProduct.barcode.startsWith('dish-')
+                      ? 'Готова страва (офлайн база)'
+                      : `Штрих-код: ${scannedProduct.barcode}`}
+                  </span>
+                  <h4 className="font-bold text-lg mt-0.5">{scannedProduct.name}</h4>
+                  {scannedProduct.brand && <span className="text-xs text-slate-400">{scannedProduct.brand}</span>}
+                </div>
+                <div className="text-right flex-shrink-0">
+                  <span className="font-black text-teal-400 text-2xl">{adjustedScanned.calories}</span>
+                  <span className="text-xs text-slate-400 block">ккал</span>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-bold text-slate-300">Корегувати вагу (г):</label>
+                  <span className="text-xs text-slate-400">На 100г: {scannedProduct.caloriesPer100g} ккал</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setScannedWeight(Math.max(10, scannedWeight - 50))}
+                    className="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold"
+                  >
+                    -50
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setScannedWeight(Math.max(1, scannedWeight - 10))}
+                    className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white"
+                  >
+                    <Minus className="w-4 h-4" />
+                  </button>
+                  <input
+                    type="number"
+                    min={1}
+                    value={scannedWeight}
+                    onChange={(e) => setScannedWeight(toFiniteNumber(e.target.value, 1, 1))}
+                    className={`w-24 text-center py-2 rounded-xl border font-bold text-base ${
+                      darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setScannedWeight(scannedWeight + 10)}
+                    className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white"
+                  >
+                    <Plus className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setScannedWeight(scannedWeight + 50)}
+                    className="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold"
+                  >
+                    +50
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {[50, 100, 150, 200, 250].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setScannedWeight(preset)}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all ${
+                        scannedWeight === preset
+                          ? 'bg-teal-600 text-white'
+                          : 'bg-slate-800/70 text-slate-300 hover:bg-slate-700'
+                      }`}
+                    >
+                      {preset} г
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 text-center text-xs font-semibold">
+                <div className="p-2.5 rounded-xl bg-slate-800/60 text-blue-300">Білки: {adjustedScanned.protein}г</div>
+                <div className="p-2.5 rounded-xl bg-slate-800/60 text-amber-300">Жири: {adjustedScanned.fat}г</div>
+                <div className="p-2.5 rounded-xl bg-slate-800/60 text-emerald-300">Вугл: {adjustedScanned.carbs}г</div>
+              </div>
+
+              <div className="flex gap-2">
+                <select
+                  value={scannedCategory}
+                  onChange={(e) => setScannedCategory(e.target.value as MealItem['category'])}
+                  className={`px-3 py-2.5 rounded-xl border text-xs font-semibold ${
+                    darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'
+                  }`}
+                >
+                  {Object.entries(CATEGORY_LABELS).map(([k, label]) => (
+                    <option key={k} value={k}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  onClick={addScannedToDiary}
+                  className="flex-1 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-bold text-sm shadow-lg shadow-teal-600/30"
+                >
+                  Додати {scannedWeight} г в щоденник
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-400">
+                {barcodeQuery.trim() ? 'Знайдено в базі:' : 'Оберіть готову страву або продукт:'}
+              </span>
+              <div className="flex gap-1">
+                {[
+                  { id: 'all', label: 'Усі' },
+                  { id: 'dish', label: 'Страви' },
+                  { id: 'product', label: 'Продукти' },
+                ].map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setCatalogFilter(f.id as 'all' | 'dish' | 'product')}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all ${
+                      catalogFilter === f.id
+                        ? 'bg-teal-600 text-white'
+                        : darkMode
+                          ? 'bg-slate-800 text-slate-400 hover:text-white'
+                          : 'bg-slate-100 text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
+              {filteredProducts.map((prod) => (
+                <button
+                  key={prod.barcode}
+                  onClick={() => {
+                    setBarcodeQuery(prod.kind === 'dish' ? prod.name : prod.barcode);
+                    setScannedProduct(prod);
+                    setScannedWeight(prod.defaultWeight);
+                  }}
+                  className={`w-full p-2.5 rounded-xl border text-left flex justify-between items-center text-xs transition-all ${
+                    darkMode
+                      ? 'bg-slate-800/50 border-slate-700 hover:border-teal-500'
+                      : 'bg-slate-50 border-slate-200 hover:border-teal-500'
+                  }`}
+                >
+                  <div>
+                    <span className="font-semibold block">{prod.name}</span>
+                    <span className="text-[11px] text-slate-400">
+                      {prod.kind === 'dish' ? 'Готова страва' : prod.barcode} • {prod.brand}
+                    </span>
+                  </div>
+                  <span className="text-teal-400 font-bold whitespace-nowrap ml-2">
+                    {prod.caloriesPer100g} ккал / 100г
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div
+          className={`p-6 rounded-3xl border shadow-xl space-y-5 ${
+            darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <div className="w-11 h-11 rounded-2xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center">
+                <Camera className="w-6 h-6" />
+              </div>
+              <div>
+                <h3 className="font-bold text-lg">AI Фото-сканер страв</h3>
+                <p className="text-xs text-slate-400">Розпізнавання по фото або текстовому опису</p>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <button
+              onClick={() => startCamera('food')}
+              className="p-4 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:opacity-95 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/25"
+            >
+              <Camera className="w-5 h-5" />
+              <span>Live-камера</span>
+            </button>
+
+            <label
+              className={`p-4 rounded-2xl border-2 border-dashed flex items-center justify-center gap-2 cursor-pointer font-bold text-sm transition-all ${
+                darkMode
+                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
+                  : 'border-emerald-400 bg-emerald-50 text-emerald-700'
+              }`}
+            >
+              <Camera className="w-5 h-5" />
+              <span>Фото з телефону</span>
+              <input type="file" accept="image/*" capture="environment" onChange={handleImageUpload} className="hidden" />
+            </label>
+          </div>
+
+          <label
+            className={`border border-dashed rounded-2xl p-4 flex items-center justify-center gap-3 cursor-pointer transition-all ${
+              darkMode
+                ? 'border-slate-700 hover:border-emerald-500 bg-slate-800/30'
+                : 'border-slate-300 hover:border-emerald-500 bg-slate-50'
+            }`}
+          >
+            <span className="text-xs font-semibold text-slate-300">📁 Або обрати існуюче фото з галереї / файлу</span>
+            <input type="file" accept="image/*" onChange={handleImageUpload} className="hidden" />
+          </label>
+
+          {scanningImage && (
+            <div className="relative rounded-2xl overflow-hidden aspect-video border border-slate-700">
+              <img src={scanningImage} alt="Фото страви" className="w-full h-full object-cover" />
+              <button
+                onClick={() => {
+                  setScanningImage(null);
+                  setAiAnalysisResult(null);
+                }}
+                className="absolute top-2 right-2 p-2 rounded-xl bg-slate-900/80 text-white hover:bg-rose-600"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          <div className="space-y-2">
+            <label className="text-xs font-semibold text-slate-400">Або опишіть страву текстом для ШІ:</label>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                placeholder="Наприклад: тарілка борщу з куркою 350г..."
+                value={foodDescription}
+                onChange={(e) => setFoodDescription(e.target.value)}
+                className={`flex-1 px-4 py-2.5 rounded-xl border text-sm ${
+                  darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
+                }`}
+              />
+              <button
+                onClick={() => analyzeFoodWithAI(undefined, foodDescription)}
+                disabled={isAnalyzing || !foodDescription.trim()}
+                className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm disabled:opacity-50"
+              >
+                Аналіз
+              </button>
+            </div>
+          </div>
+
+          {isAnalyzing && (
+            <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-center text-emerald-400 flex items-center justify-center gap-3">
+              <RefreshCw className="w-5 h-5 animate-spin" />
+              <span className="font-medium text-sm">ШІ аналізує харчову цінність страви...</span>
+            </div>
+          )}
+
+          {staticAiUnavailable && (
+            <AiUnavailableBanner
+              darkMode={darkMode}
+              mode="scanner"
+              onFocusBarcode={() => {
+                barcodeInputRef.current?.focus();
+                barcodeInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              }}
+            />
+          )}
+
+          {aiAnalysisResult && (
+            <div
+              className={`p-5 rounded-2xl border space-y-4 ${
+                darkMode ? 'bg-emerald-950/30 border-emerald-500/40' : 'bg-emerald-50 border-emerald-300'
+              }`}
+            >
+              <div className="flex justify-between items-start gap-3">
+                <div>
+                  <span className="text-xs font-bold text-emerald-400 flex items-center gap-1">
+                    <Sparkles className="w-3.5 h-3.5" /> Розпізнано ШІ
+                  </span>
+                  <h4 className="font-bold text-lg mt-0.5">{aiAnalysisResult.name}</h4>
+                </div>
+                <div className="text-right">
+                  <span className="font-black text-emerald-400 text-2xl">{adjustedAi.calories}</span>
+                  <span className="text-xs text-slate-400 block">ккал</span>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-bold text-slate-300">Корегувати вагу порції (г):</label>
+                  <span className="text-xs text-slate-400">Оцінка фото: {aiAnalysisResult.weightGrams}г</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAiAdjustedWeight(Math.max(10, aiAdjustedWeight - 50))}
+                    className="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold"
+                  >
+                    -50
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAiAdjustedWeight(Math.max(1, aiAdjustedWeight - 10))}
+                    className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white"
+                  >
+                    <Minus className="w-4 h-4" />
+                  </button>
+                  <input
+                    type="number"
+                    min={1}
+                    value={aiAdjustedWeight}
+                    onChange={(e) => setAiAdjustedWeight(toFiniteNumber(e.target.value, 1, 1))}
+                    className={`w-24 text-center py-2 rounded-xl border font-bold text-base ${
+                      darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setAiAdjustedWeight(aiAdjustedWeight + 10)}
+                    className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white"
+                  >
+                    <Plus className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAiAdjustedWeight(aiAdjustedWeight + 50)}
+                    className="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold"
+                  >
+                    +50
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 text-center text-xs font-semibold">
+                <div className="p-2.5 rounded-xl bg-slate-800/60 text-blue-300">Білки: {adjustedAi.protein}г</div>
+                <div className="p-2.5 rounded-xl bg-slate-800/60 text-amber-300">Жири: {adjustedAi.fat}г</div>
+                <div className="p-2.5 rounded-xl bg-slate-800/60 text-emerald-300">Вугл: {adjustedAi.carbs}г</div>
+              </div>
+
+              {aiAnalysisResult.advice && (
+                <p className="text-xs text-emerald-300 bg-emerald-500/10 p-3 rounded-xl border border-emerald-500/20">
+                  {aiAnalysisResult.advice}
+                </p>
+              )}
+
+              <div className="flex gap-2">
+                <select
+                  value={aiMealCategory}
+                  onChange={(e) => setAiMealCategory(e.target.value as MealItem['category'])}
+                  className={`px-3 py-2.5 rounded-xl border text-xs font-semibold ${
+                    darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'
+                  }`}
+                >
+                  {Object.entries(CATEGORY_LABELS).map(([k, label]) => (
+                    <option key={k} value={k}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  onClick={addAiResultToDiary}
+                  className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm shadow-lg shadow-emerald-600/30"
+                >
+                  Додати {aiAdjustedWeight} г в щоденник
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {showLiveCamera && (
+        <div className="fixed inset-0 z-50 bg-slate-950/95 flex flex-col items-center justify-center p-4">
+          <div className="w-full max-w-lg flex justify-between items-center mb-4 text-white">
+            <h3 className="font-bold text-lg">
+              {cameraMode === 'food' ? '📷 Зйомка страви камерою' : '📦 Сканування штрих-коду'}
+            </h3>
+            <button onClick={stopCamera} className="p-2 rounded-xl bg-slate-800 hover:bg-rose-600 transition-colors">
+              <X className="w-6 h-6" />
+            </button>
+          </div>
+
+          <div className="relative w-full max-w-lg aspect-[3/4] rounded-3xl overflow-hidden border-2 border-emerald-500 bg-black shadow-2xl">
+            <video ref={videoRef} autoPlay playsInline muted className="w-full h-full object-cover" />
+            {cameraMode === 'barcode' && (
+              <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none p-4">
+                <div className="w-3/4 h-32 border-2 border-dashed border-teal-400 rounded-2xl flex items-center justify-center">
+                  <span className="bg-slate-900/85 text-teal-300 px-3 py-1.5 rounded-lg text-xs font-bold text-center">
+                    {barcodeDetectorSupported
+                      ? 'Наведіть на штрих-код (автосканування)'
+                      : 'Наведіть на штрих-код і натисніть знімок'}
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="mt-6 flex gap-4">
+            <button
+              onClick={capturePhoto}
+              className="px-8 py-4 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 text-white font-extrabold text-base shadow-lg shadow-emerald-500/40 flex items-center gap-2"
+            >
+              <Camera className="w-6 h-6" /> Зробити знімок
+            </button>
+            <button
+              onClick={stopCamera}
+              className="px-6 py-4 rounded-2xl bg-slate-800 text-slate-300 font-bold text-sm hover:bg-slate-700"
+            >
+              Скасувати
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default ScannerTab;

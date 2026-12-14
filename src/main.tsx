@@ -33,9 +33,9 @@ class AppErrorBoundary extends React.Component<{ children: React.ReactNode }, Er
                 } catch {}
                 window.location.reload();
               }}
-              className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm"
+              className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm cursor-pointer"
             >
-              Скинути кеш та перезавантажити
+              Оновити додаток
             </button>
           </div>
         </div>
@@ -59,8 +59,6 @@ if ('serviceWorker' in navigator) {
     }
   });
 }
-
-(window as unknown as { __NUTRIAI_MOUNTED__?: boolean }).__NUTRIAI_MOUNTED__ = true;
 
 createRoot(document.getElementById('root')!).render(
   <AppErrorBoundary>

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'nutriai-cache-v4';
+const CACHE_NAME = 'nutriai-cache-v5';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -40,7 +40,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first for HTML navigation so fresh deploys always load immediately
+  // Network-first for HTML navigation so fresh builds always load immediately
   if (req.mode === 'navigate' || req.destination === 'document') {
     event.respondWith(
       fetch(new Request(req.url, { cache: 'no-store' }))
@@ -56,7 +56,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first with cache fallback for JS/CSS/images so hashed assets always match fresh HTML
+  // Network-first with cache fallback for JS/CSS/images
   event.respondWith(
     fetch(req)
       .then((res) => {
