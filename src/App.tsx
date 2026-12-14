@@ -275,6 +275,19 @@ export default function App() {
 
   useEffect(() => {
     mountedRef.current = true;
+    fetch('/api/health', { cache: 'no-store' })
+      .then(async (res) => {
+        const ct = res.headers.get('content-type') || '';
+        if (!ct.includes('application/json')) {
+          setStaticAiUnavailable(true);
+          return;
+        }
+        const data = await res.json();
+        setStaticAiUnavailable(!res.ok || data?.aiConfigured === false);
+      })
+      .catch(() => {
+        setStaticAiUnavailable(true);
+      });
     return () => {
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
@@ -306,17 +319,21 @@ export default function App() {
   }, []);
 
   const postAiEndpoint = useCallback(async <T,>(endpoint: string, payload: unknown): Promise<T> => {
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
+    let res: Response;
+    try {
+      res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+    } catch {
+      setStaticAiUnavailable(true);
+      throw new Error('AI_UNAVAILABLE');
+    }
     const contentType = res.headers.get('content-type') || '';
     if (!contentType.includes('application/json')) {
       setStaticAiUnavailable(true);
-      throw new Error(
-        'Онлайн-аналіз ШІ зараз недоступний. Скористайтесь офлайн-базою страв, сканером штрих-кодів або базовим планом.'
-      );
+      throw new Error('AI_UNAVAILABLE');
     }
     const data = await res.json();
     if (!res.ok) {
@@ -678,6 +695,7 @@ export default function App() {
                 handleAddMeal(meal);
                 setActiveTab('diary');
               }}
+              onOpenManualMeal={() => setAddModalCategory('lunch')}
               onShowToast={showToast}
             />
           )}

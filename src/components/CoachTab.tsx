@@ -42,7 +42,11 @@ const CoachTab: React.FC<CoachTabProps> = ({
       });
       onSetChatMessages([...newMsgs, { role: 'model', content: data.reply }]);
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Помилка запиту до ШІ';
+      const raw = err instanceof Error ? err.message : 'Помилка запиту до ШІ';
+      const message =
+        raw === 'AI_UNAVAILABLE'
+          ? 'Чат із ШІ зараз недоступний — скористайтесь базовими інструментами щоденника та планом раціону.'
+          : raw;
       onShowToast('❌ ' + message);
     } finally {
       setIsChatting(false);

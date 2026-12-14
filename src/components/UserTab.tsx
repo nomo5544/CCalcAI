@@ -84,8 +84,14 @@ const UserTab: React.FC<UserTabProps> = ({
       onSetMealPlan(data);
       onShowToast('🥗 План харчування успішно згенеровано ШІ!');
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Помилка генерації плану';
-      onShowToast('❌ ' + message);
+      const raw = err instanceof Error ? err.message : 'Помилка генерації плану';
+      if (raw === 'AI_UNAVAILABLE') {
+        const plan = buildOfflineMealPlan(profile.calorieTarget, plannerDiet);
+        onSetMealPlan(plan);
+        onShowToast('📋 Складено базовий план раціону під вашу норму!');
+      } else {
+        onShowToast('❌ ' + raw);
+      }
     } finally {
       setIsGeneratingPlan(false);
     }

@@ -57,9 +57,9 @@ app.post("/api/analyze-food", async (req, res) => {
 
     const contents: any[] = [];
     if (imageBase64) {
-      const mimeMatch = imageBase64.match(/^data:(image\/\w+);base64,/);
+      const mimeMatch = imageBase64.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,/);
       const mimeType = mimeMatch ? mimeMatch[1] : "image/jpeg";
-      const base64Data = imageBase64.replace(/^data:image\/\w+;base64,/, "");
+      const base64Data = imageBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, "");
       contents.push({
         inlineData: {
           mimeType,

@@ -17,15 +17,27 @@ import {
   MealItem,
   toFiniteNumber,
 } from '../types';
-import { AiUnavailableBanner } from './AiUnavailableBanner';
+import { decodeBarcodeFromDataUrl, decodeBarcodeFromVideo } from '../utils/barcodeDecoder';
 
 interface ScannerTabProps {
   darkMode: boolean;
   staticAiUnavailable: boolean;
   onPostAi: <T>(endpoint: string, payload: unknown) => Promise<T>;
   onAddMeal: (meal: Omit<MealItem, 'id' | 'date' | 'time'>) => void;
+  onOpenManualMeal: () => void;
   onShowToast: (msg: string) => void;
 }
+
+const QUICK_DISH_CHIPS = [
+  'Борщ',
+  'Омлет',
+  'Сирники',
+  'Гречка',
+  'Цезар',
+  'Плов',
+  'Вівсянка',
+  'Куряче філе',
+];
 
 function resizeImageDataUrl(dataUrl: string, maxDim = 1280): Promise<string> {
   return new Promise((resolve) => {
@@ -58,6 +70,7 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
   staticAiUnavailable,
   onPostAi,
   onAddMeal,
+  onOpenManualMeal,
   onShowToast,
 }) => {
   const [scanningImage, setScanningImage] = useState<string | null>(null);
@@ -66,11 +79,12 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
   const [aiAdjustedWeight, setAiAdjustedWeight] = useState<number>(200);
   const [aiMealCategory, setAiMealCategory] = useState<MealItem['category']>('lunch');
   const [foodDescription, setFoodDescription] = useState('');
+  const [photoMatchQuery, setPhotoMatchQuery] = useState('');
+  const [showPhotoFallbackMatcher, setShowPhotoFallbackMatcher] = useState(false);
 
   const [showLiveCamera, setShowLiveCamera] = useState(false);
   const [cameraMode, setCameraMode] = useState<'food' | 'barcode'>('food');
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
-  const [barcodeDetectorSupported, setBarcodeDetectorSupported] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const cameraStreamRef = useRef<MediaStream | null>(null);
 
@@ -81,6 +95,7 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
   const [scannedWeight, setScannedWeight] = useState<number>(100);
   const [scannedCategory, setScannedCategory] = useState<MealItem['category']>('snack');
   const barcodeInputRef = useRef<HTMLInputElement | null>(null);
+  const scannedCardRef = useRef<HTMLDivElement | null>(null);
 
   const stopCamera = useCallback(() => {
     const activeStream = cameraStreamRef.current;
@@ -112,6 +127,7 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
     async (imageBase64?: string, desc?: string) => {
       setIsAnalyzing(true);
       setAiAnalysisResult(null);
+      setShowPhotoFallbackMatcher(false);
       try {
         const data = await onPostAi<AiFoodResult>('/api/analyze-food', {
           imageBase64,
@@ -122,7 +138,16 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
         onShowToast('✨ ШІ успішно розпізнав страву!');
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : 'Помилка аналізу';
-        onShowToast('❌ ' + message);
+        if (message === 'AI_UNAVAILABLE') {
+          setShowPhotoFallbackMatcher(true);
+          if (desc && desc.trim()) {
+            setBarcodeQuery(desc.trim());
+            setPhotoMatchQuery(desc.trim());
+          }
+          onShowToast('📸 Фото збережено — оберіть страву нижче або скористайтесь сканером штрих-кодів');
+        } else {
+          onShowToast('❌ ' + message);
+        }
       } finally {
         setIsAnalyzing(false);
       }
@@ -190,40 +215,25 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
     [onShowToast]
   );
 
+  // Universal live barcode detection loop (native BarcodeDetector + ZXing fallback)
   useEffect(() => {
     if (!showLiveCamera || cameraMode !== 'barcode' || !cameraStream) return;
 
-    const BarcodeDetectorCtor = (window as unknown as { BarcodeDetector?: any }).BarcodeDetector;
-    if (!BarcodeDetectorCtor) {
-      setBarcodeDetectorSupported(false);
-      return;
-    }
-    setBarcodeDetectorSupported(true);
-
     let active = true;
-    let detector: any = null;
-    try {
-      detector = new BarcodeDetectorCtor({
-        formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'],
-      });
-    } catch {
-      setBarcodeDetectorSupported(false);
-      return;
-    }
-
+    let busy = false;
     const interval = window.setInterval(async () => {
-      if (!active || !videoRef.current || videoRef.current.readyState < 2) return;
+      if (!active || busy || !videoRef.current || videoRef.current.readyState < 2) return;
+      busy = true;
       try {
-        const codes = await detector.detect(videoRef.current);
-        if (codes && codes.length > 0 && codes[0].rawValue) {
-          const detectedCode = String(codes[0].rawValue);
+        const detectedCode = await decodeBarcodeFromVideo(videoRef.current);
+        if (detectedCode && active) {
           active = false;
           stopCamera();
           setBarcodeQuery(detectedCode);
           handleBarcodeSearch(detectedCode);
         }
-      } catch {
-        // Ignore single frame detection error
+      } finally {
+        busy = false;
       }
     }, 450);
 
@@ -257,6 +267,44 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
     }
   };
 
+  const processCapturedImage = useCallback(
+    async (optimizedUrl: string, mode: 'food' | 'barcode') => {
+      // 1. Always try universal offline barcode detection first
+      const detectedCode = await decodeBarcodeFromDataUrl(optimizedUrl);
+      if (detectedCode) {
+        setBarcodeQuery(detectedCode);
+        await handleBarcodeSearch(detectedCode);
+        scannedCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return;
+      }
+
+      if (mode === 'barcode') {
+        if (!staticAiUnavailable) {
+          setScanningImage(optimizedUrl);
+          analyzeFoodWithAI(
+            optimizedUrl,
+            'На фото продукт або етикетка зі штрих-кодом. Визнач назву продукту, приблизну вагу, калорії та БЖВ.'
+          );
+        } else {
+          onShowToast('⚠️ Штрих-код не вдалося розпізнати на знімку. Піднесіть ближче або введіть код вручну.');
+          barcodeInputRef.current?.focus();
+        }
+        return;
+      }
+
+      // Food photo mode
+      setScanningImage(optimizedUrl);
+      setAiAnalysisResult(null);
+      if (staticAiUnavailable) {
+        setShowPhotoFallbackMatcher(true);
+        onShowToast('📸 Фото додано — оберіть страву зі списку нижче та вкажіть вагу');
+      } else {
+        analyzeFoodWithAI(optimizedUrl, '');
+      }
+    },
+    [analyzeFoodWithAI, handleBarcodeSearch, onShowToast, staticAiUnavailable]
+  );
+
   const capturePhoto = async () => {
     if (!videoRef.current) return;
     const video = videoRef.current;
@@ -267,29 +315,21 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
     if (ctx) {
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
       const rawUrl = canvas.toDataURL('image/jpeg', 0.85);
+      const mode = cameraMode;
       stopCamera();
       const optimized = await resizeImageDataUrl(rawUrl, 1280);
-      setScanningImage(optimized);
-      if (cameraMode === 'food') {
-        analyzeFoodWithAI(optimized, '');
-      } else {
-        analyzeFoodWithAI(
-          optimized,
-          'На фото продукт або етикетка зі штрих-кодом. Визнач назву продукту, приблизну вагу, калорії та БЖВ.'
-        );
-      }
+      await processCapturedImage(optimized, mode);
     }
   };
 
-  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImageUpload = (mode: 'food' | 'barcode') => (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
     reader.onload = async () => {
       const base64 = reader.result as string;
       const optimized = await resizeImageDataUrl(base64, 1280);
-      setScanningImage(optimized);
-      analyzeFoodWithAI(optimized, '');
+      await processCapturedImage(optimized, mode);
     };
     reader.readAsDataURL(file);
     e.target.value = '';
@@ -308,6 +348,19 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
       );
     }).slice(0, trimmed ? 25 : 10);
   }, [barcodeQuery, catalogFilter]);
+
+  const photoMatchedProducts = useMemo(() => {
+    const q = photoMatchQuery.trim().toLowerCase();
+    const list = PRODUCTS_DB.filter((p) => {
+      if (!q) return p.kind === 'dish';
+      return (
+        p.name.toLowerCase().includes(q) ||
+        p.barcode.includes(q) ||
+        (p.brand && p.brand.toLowerCase().includes(q))
+      );
+    });
+    return list.slice(0, 8);
+  }, [photoMatchQuery]);
 
   const adjustedAi = useMemo(() => {
     if (!aiAnalysisResult) return { calories: 0, protein: 0, fat: 0, carbs: 0 };
@@ -365,6 +418,8 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
     onShowToast(`✅ "${scannedProduct.name}" (${weight}г) додано!`);
     setScannedProduct(null);
     setBarcodeQuery('');
+    setScanningImage(null);
+    setShowPhotoFallbackMatcher(false);
   };
 
   return (
@@ -372,17 +427,18 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
       <div className="text-center space-y-2">
         <h2 className="text-3xl font-extrabold tracking-tight">Сканер штрих-кодів та Фото-розпізнавання</h2>
         <p className="text-slate-400 text-sm max-w-2xl mx-auto">
-          Швидкий пошук за штрих-кодом або назвою (працює без ШІ), а також розпізнавання страв по фото з точним корегуванням ваги.
+          Швидкий пошук за штрих-кодом або назвою (працює офлайн на всіх пристроях), а також фото-підбір страв з точним корегуванням ваги.
         </p>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+        {/* LEFT: Universal Barcode & Dish Lookup */}
         <div
           className={`p-6 rounded-3xl border shadow-xl space-y-5 ${
             darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
           }`}
         >
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-3">
               <div className="w-11 h-11 rounded-2xl bg-teal-500/20 text-teal-400 flex items-center justify-center">
                 <Barcode className="w-6 h-6" />
@@ -393,12 +449,31 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
               </div>
             </div>
 
-            <button
-              onClick={() => startCamera('barcode')}
-              className="px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-md"
-            >
-              <Camera className="w-4 h-4" /> Камера
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                onClick={() => startCamera('barcode')}
+                className="px-3 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-md"
+              >
+                <Camera className="w-4 h-4" /> Камера
+              </button>
+              <label
+                className={`px-3 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all ${
+                  darkMode
+                    ? 'bg-slate-800 border-slate-700 text-teal-300 hover:bg-slate-700'
+                    : 'bg-teal-50 border-teal-200 text-teal-700 hover:bg-teal-100'
+                }`}
+                title="Сфотографувати штрих-код камерою телефону"
+              >
+                <Barcode className="w-4 h-4" /> Фото коду
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={handleImageUpload('barcode')}
+                  className="hidden"
+                />
+              </label>
+            </div>
           </div>
 
           <form
@@ -432,6 +507,7 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
 
           {scannedProduct && (
             <div
+              ref={scannedCardRef}
               className={`p-5 rounded-2xl border space-y-4 ${
                 darkMode ? 'bg-teal-950/30 border-teal-500/40' : 'bg-teal-50 border-teal-300'
               }`}
@@ -602,6 +678,7 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
           </div>
         </div>
 
+        {/* RIGHT: Photo Food Recognition + Instant Offline Dish Matcher */}
         <div
           className={`p-6 rounded-3xl border shadow-xl space-y-5 ${
             darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
@@ -613,8 +690,12 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
                 <Camera className="w-6 h-6" />
               </div>
               <div>
-                <h3 className="font-bold text-lg">AI Фото-сканер страв</h3>
-                <p className="text-xs text-slate-400">Розпізнавання по фото або текстовому опису</p>
+                <h3 className="font-bold text-lg">Фото-сканер страв</h3>
+                <p className="text-xs text-slate-400">
+                  {staticAiUnavailable
+                    ? 'Розпізнавання штрих-кодів на фото та швидкий підбір страв'
+                    : 'Розпізнавання по фото або текстовому опису'}
+                </p>
               </div>
             </div>
           </div>
@@ -637,7 +718,13 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
             >
               <Camera className="w-5 h-5" />
               <span>Фото з телефону</span>
-              <input type="file" accept="image/*" capture="environment" onChange={handleImageUpload} className="hidden" />
+              <input
+                type="file"
+                accept="image/*"
+                capture="environment"
+                onChange={handleImageUpload('food')}
+                className="hidden"
+              />
             </label>
           </div>
 
@@ -649,7 +736,7 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
             }`}
           >
             <span className="text-xs font-semibold text-slate-300">📁 Або обрати існуюче фото з галереї / файлу</span>
-            <input type="file" accept="image/*" onChange={handleImageUpload} className="hidden" />
+            <input type="file" accept="image/*" onChange={handleImageUpload('food')} className="hidden" />
           </label>
 
           {scanningImage && (
@@ -659,6 +746,7 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
                 onClick={() => {
                   setScanningImage(null);
                   setAiAnalysisResult(null);
+                  setShowPhotoFallbackMatcher(false);
                 }}
                 className="absolute top-2 right-2 p-2 rounded-xl bg-slate-900/80 text-white hover:bg-rose-600"
               >
@@ -667,8 +755,85 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
             </div>
           )}
 
+          {/* Offline/Instant Dish Matcher when photo taken without online AI */}
+          {showPhotoFallbackMatcher && (
+            <div
+              className={`p-4 rounded-2xl border space-y-3 ${
+                darkMode ? 'bg-slate-800/60 border-emerald-500/30' : 'bg-emerald-50/70 border-emerald-300'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-emerald-400">Оберіть страву з фото (швидкий підбір):</span>
+                <button
+                  type="button"
+                  onClick={onOpenManualMeal}
+                  className="text-xs font-semibold text-teal-400 hover:underline"
+                >
+                  Ввести вручну
+                </button>
+              </div>
+
+              <input
+                type="text"
+                placeholder="Введіть назву страви, напр. борщ, омлет, курка..."
+                value={photoMatchQuery}
+                onChange={(e) => setPhotoMatchQuery(e.target.value)}
+                className={`w-full px-3.5 py-2 rounded-xl border text-xs ${
+                  darkMode ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-200 text-slate-900'
+                }`}
+              />
+
+              <div className="flex flex-wrap gap-1.5">
+                {QUICK_DISH_CHIPS.map((chip) => (
+                  <button
+                    key={chip}
+                    type="button"
+                    onClick={() => setPhotoMatchQuery(chip)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all ${
+                      photoMatchQuery.toLowerCase() === chip.toLowerCase()
+                        ? 'bg-emerald-600 text-white'
+                        : darkMode
+                          ? 'bg-slate-900 text-slate-300 hover:bg-slate-700'
+                          : 'bg-white text-slate-700 border border-slate-200'
+                    }`}
+                  >
+                    {chip}
+                  </button>
+                ))}
+              </div>
+
+              <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
+                {photoMatchedProducts.map((prod) => (
+                  <button
+                    key={prod.barcode}
+                    type="button"
+                    onClick={() => {
+                      setScannedProduct(prod);
+                      setScannedWeight(prod.defaultWeight);
+                      setBarcodeQuery(prod.name);
+                      onShowToast(`✅ Обрано "${prod.name}" — відкорегуйте вагу та додайте`);
+                      scannedCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    }}
+                    className={`w-full p-2 rounded-xl border text-left flex justify-between items-center text-xs transition-all ${
+                      darkMode
+                        ? 'bg-slate-900/70 border-slate-700 hover:border-emerald-500'
+                        : 'bg-white border-slate-200 hover:border-emerald-500'
+                    }`}
+                  >
+                    <span className="font-semibold">{prod.name}</span>
+                    <span className="text-emerald-400 font-bold ml-2 whitespace-nowrap">
+                      {prod.caloriesPer100g} ккал / 100г
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="space-y-2">
-            <label className="text-xs font-semibold text-slate-400">Або опишіть страву текстом для ШІ:</label>
+            <label className="text-xs font-semibold text-slate-400">
+              {staticAiUnavailable ? 'Швидкий пошук страви за назвою:' : 'Або опишіть страву текстом для ШІ:'}
+            </label>
             <div className="flex gap-2">
               <input
                 type="text"
@@ -680,11 +845,20 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
                 }`}
               />
               <button
-                onClick={() => analyzeFoodWithAI(undefined, foodDescription)}
+                onClick={() => {
+                  if (staticAiUnavailable) {
+                    setBarcodeQuery(foodDescription.trim());
+                    setPhotoMatchQuery(foodDescription.trim());
+                    setShowPhotoFallbackMatcher(true);
+                    handleBarcodeSearch(foodDescription);
+                  } else {
+                    analyzeFoodWithAI(undefined, foodDescription);
+                  }
+                }}
                 disabled={isAnalyzing || !foodDescription.trim()}
                 className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm disabled:opacity-50"
               >
-                Аналіз
+                {staticAiUnavailable ? 'Знайти' : 'Аналіз'}
               </button>
             </div>
           </div>
@@ -692,19 +866,8 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
           {isAnalyzing && (
             <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-center text-emerald-400 flex items-center justify-center gap-3">
               <RefreshCw className="w-5 h-5 animate-spin" />
-              <span className="font-medium text-sm">ШІ аналізує харчову цінність страви...</span>
+              <span className="font-medium text-sm">Аналізуємо харчову цінність страви...</span>
             </div>
-          )}
-
-          {staticAiUnavailable && (
-            <AiUnavailableBanner
-              darkMode={darkMode}
-              mode="scanner"
-              onFocusBarcode={() => {
-                barcodeInputRef.current?.focus();
-                barcodeInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-              }}
-            />
           )}
 
           {aiAnalysisResult && (
@@ -716,7 +879,7 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
               <div className="flex justify-between items-start gap-3">
                 <div>
                   <span className="text-xs font-bold text-emerald-400 flex items-center gap-1">
-                    <Sparkles className="w-3.5 h-3.5" /> Розпізнано ШІ
+                    <Sparkles className="w-3.5 h-3.5" /> Розпізнано
                   </span>
                   <h4 className="font-bold text-lg mt-0.5">{aiAnalysisResult.name}</h4>
                 </div>
@@ -729,7 +892,7 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <label className="text-xs font-bold text-slate-300">Корегувати вагу порції (г):</label>
-                  <span className="text-xs text-slate-400">Оцінка фото: {aiAnalysisResult.weightGrams}г</span>
+                  <span className="text-xs text-slate-400">Оцінка: {aiAnalysisResult.weightGrams}г</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <button
@@ -827,9 +990,7 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
               <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none p-4">
                 <div className="w-3/4 h-32 border-2 border-dashed border-teal-400 rounded-2xl flex items-center justify-center">
                   <span className="bg-slate-900/85 text-teal-300 px-3 py-1.5 rounded-lg text-xs font-bold text-center">
-                    {barcodeDetectorSupported
-                      ? 'Наведіть на штрих-код (автосканування)'
-                      : 'Наведіть на штрих-код і натисніть знімок'}
+                    Наведіть на штрих-код (автосканування працює без інтернету)
                   </span>
                 </div>
               </div>
