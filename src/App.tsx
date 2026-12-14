@@ -7,7 +7,7 @@ import React, { useState, useEffect, useRef } from "react";
 import {
   Flame, Utensils, Camera, Barcode, Calendar, Scale, Bot, Settings,
   HelpCircle, Plus, Trash2, RefreshCw, Droplet, Activity, Heart,
-  Sparkles, Send, Search, Download, X, Minus, CheckCircle2, Smartphone, ExternalLink
+  Sparkles, Send, Search, Download, X, Minus, CheckCircle2, Smartphone
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { PRODUCTS_DB, ProductItem, safeLoadJson, calculateDailyTargets } from "./data/products";
@@ -76,14 +76,6 @@ interface AiFoodResult {
 }
 
 const getTodayISO = () => new Date().toISOString().split('T')[0];
-
-const HOSTED_BACKEND_URL = (
-  (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_URL ||
-  "https://ais-pre-na6fs7av73aapo7w4lej3z-191404549608.europe-west2.run.app"
-).replace(/\/$/, "");
-
-const isStaticGithubHost = () =>
-  typeof window !== "undefined" && window.location.hostname.endsWith("github.io");
 
 const CATEGORY_LABELS: Record<MealItem['category'], string> = {
   breakfast: 'Сніданок',
@@ -336,68 +328,26 @@ export default function App() {
     setTimeout(() => setToastMessage(null), 3500);
   };
 
-  // Safe JSON fetch helper (routes static GitHub Pages builds to hosted backend when reachable)
+  // Safe JSON fetch helper (detects static GitHub Pages hosting cleanly without JSON errors)
   const postAiEndpoint = async (endpoint: string, payload: unknown) => {
-    const tryFetchJson = async (url: string, corsMode: boolean) => {
-      const res = await fetch(url, {
-        method: "POST",
-        mode: corsMode ? "cors" : "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const contentType = res.headers.get("content-type") || "";
-      if (!contentType.includes("application/json")) {
-        return { nonJson: true as const };
-      }
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "Помилка запиту до ШІ");
-      }
-      return { nonJson: false as const, data };
-    };
-
-    const staticErrorMessage =
-      "Сервер ШІ недоступний у статичному режимі (GitHub Pages). Скористайтесь офлайн-базою страв і штрих-кодів або відкрийте серверну версію додатку.";
-
-    if (isStaticGithubHost()) {
-      try {
-        const remote = await tryFetchJson(`${HOSTED_BACKEND_URL}${endpoint}`, true);
-        if (remote.nonJson) {
-          setStaticAiUnavailable(true);
-          throw new Error(staticErrorMessage);
-        }
-        setStaticAiUnavailable(false);
-        return remote.data;
-      } catch (err: any) {
-        if (err instanceof TypeError || err?.message === staticErrorMessage) {
-          setStaticAiUnavailable(true);
-          throw new Error(staticErrorMessage);
-        }
-        throw err;
-      }
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const contentType = res.headers.get("content-type") || "";
+    if (!contentType.includes("application/json")) {
+      setStaticAiUnavailable(true);
+      throw new Error(
+        "ШІ-сервер недоступний у статичному режимі (GitHub Pages). Скористайтесь офлайн-базою страв, сканером штрих-кодів або базовим планом раціону."
+      );
     }
-
-    const local = await tryFetchJson(endpoint, false);
-    if (!local.nonJson) {
-      setStaticAiUnavailable(false);
-      return local.data;
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || "Помилка запиту до ШІ");
     }
-
-    try {
-      const remote = await tryFetchJson(`${HOSTED_BACKEND_URL}${endpoint}`, true);
-      if (remote.nonJson) {
-        setStaticAiUnavailable(true);
-        throw new Error(staticErrorMessage);
-      }
-      setStaticAiUnavailable(false);
-      return remote.data;
-    } catch (err: any) {
-      if (err instanceof TypeError || err?.message === staticErrorMessage) {
-        setStaticAiUnavailable(true);
-        throw new Error(staticErrorMessage);
-      }
-      throw err;
-    }
+    setStaticAiUnavailable(false);
+    return data;
   };
 
   // Filter meals by selectedDate (legacy meals without date belong to today)
@@ -664,6 +614,60 @@ export default function App() {
     }
   };
 
+  // Offline rule-based meal plan scaled to user's calorie target (no AI required)
+  const generateOfflineMealPlan = () => {
+    const target = Math.max(1200, profile.calorieTarget || 2000);
+    const scale = target / 2000;
+    const isVeg = plannerDiet === "Вегетаріанська";
+    const isHighProtein = plannerDiet === "Високобілкова";
+    const isMed = plannerDiet === "Середземноморська";
+
+    const templateMeals = isVeg
+      ? [
+          { type: "Сніданок", title: "Вівсянка на молоці з горіхами та бананом", calories: 480, protein: 16, fat: 15, carbs: 70, recipe: "Зваріть вівсяні пластівці 8 хвилин, додайте нарізаний банан і жменю мигдалю." },
+          { type: "Обід", title: "Кіноа з нутом, авокадо та свіжим салатом", calories: 640, protein: 24, fat: 22, carbs: 86, recipe: "Відваріть кіноа, змішайте з вареним нутом, нарізаним авокадо, огірком і оливковою олією." },
+          { type: "Вечеря", title: "Сирники запечені зі сметаною та ягодами", calories: 520, protein: 32, fat: 18, carbs: 56, recipe: "Змішайте кисломолочний сир з яйцем і невеликою кількістю борошна, запікайте 20 хв при 180°C." },
+          { type: "Перекус", title: "Грецький йогурт з яблуком та насінням чіа", calories: 360, protein: 18, fat: 10, carbs: 48, recipe: "Змішайте йогурт 2% з нарізаним яблуком та чайною ложкою насіння." },
+        ]
+      : isMed
+        ? [
+            { type: "Сніданок", title: "Омлет з 2 яєць зі шпинатом, томатами та цільнозерновим хлібом", calories: 470, protein: 26, fat: 22, carbs: 40, recipe: "Підсмажте шпинат з томатами 2 хв, залийте збитими яйцями, подавайте з тостом." },
+            { type: "Обід", title: "Запечена скумбрія або лосось з рисом басматі та овочами", calories: 670, protein: 42, fat: 26, carbs: 64, recipe: "Запечіть рибу з лимоном і травами 20 хв, подавайте з відвареним рисом та салатом." },
+            { type: "Вечеря", title: "Салат з тунцем, оливками, авокадо та зеленню", calories: 500, protein: 38, fat: 24, carbs: 30, recipe: "Поєднайте тунець у власному соку з міксом салату, авокадо, томатами та лимонним соком." },
+            { type: "Перекус", title: "Грецький йогурт з мигдалем та ягодами", calories: 360, protein: 19, fat: 16, carbs: 34, recipe: "Додайте 20 г мигдалю до порції грецького йогурту." },
+          ]
+        : isHighProtein
+          ? [
+              { type: "Сніданок", title: "Сир кисломолочний 5% з грецьким йогуртом та ягодами", calories: 460, protein: 42, fat: 12, carbs: 44, recipe: "Змішайте 200 г сиру з йогуртом та жменею ягід або бананом." },
+              { type: "Обід", title: "Куряче філе гриль з гречкою та овочевим салатом", calories: 680, protein: 58, fat: 14, carbs: 76, recipe: "Підсмажте замариноване куряче філе без зайвої олії, подавайте з гречкою та свіжими овочами." },
+              { type: "Вечеря", title: "Тунець у власному соку з яйцем та зеленим салатом", calories: 500, protein: 48, fat: 16, carbs: 38, recipe: "Змішайте консервований тунець з вареним яйцем, огірком і цільнозерновим тостом." },
+              { type: "Перекус", title: "Протеїновий батончик або кефір з бананом", calories: 360, protein: 28, fat: 10, carbs: 38, recipe: "Швидкий перекус для добору денної норми білка." },
+            ]
+          : [
+              { type: "Сніданок", title: "Вівсянка з яйцем пашот або ягодами та горіхами", calories: 480, protein: 18, fat: 14, carbs: 68, recipe: "Запарьте або зваріть вівсяні пластівці, додайте ягоди або горіхи." },
+              { type: "Обід", title: "Гречка відварена з курячим філе та овочевим салатом", calories: 670, protein: 48, fat: 15, carbs: 82, recipe: "Відваріть гречку, запечіть або обсмажте куряче філе зі спеціями, додайте салат зі свіжих овочів." },
+              { type: "Вечеря", title: "Сир кисломолочний 5% або запечена риба з овочами", calories: 500, protein: 38, fat: 16, carbs: 46, recipe: "Легка білкова вечеря за 2-3 години до сну." },
+              { type: "Перекус", title: "Яблуко з грецьким йогуртом та мигдалем", calories: 350, protein: 14, fat: 14, carbs: 42, recipe: "Наріжте яблуко та поєднайте з йогуртом і 15 г горіхів." },
+            ];
+
+    const scaledMeals = templateMeals.map((m) => ({
+      ...m,
+      calories: Math.round(m.calories * scale),
+      protein: Math.round(m.protein * scale),
+      fat: Math.round(m.fat * scale),
+      carbs: Math.round(m.carbs * scale),
+    }));
+
+    setMealPlan({
+      totalCalories: scaledMeals.reduce((acc, m) => acc + m.calories, 0),
+      totalProtein: scaledMeals.reduce((acc, m) => acc + m.protein, 0),
+      totalFat: scaledMeals.reduce((acc, m) => acc + m.fat, 0),
+      totalCarbs: scaledMeals.reduce((acc, m) => acc + m.carbs, 0),
+      meals: scaledMeals,
+    });
+    showToast("📋 Базовий план раціону (без ШІ) складено під вашу норму!");
+  };
+
   const sendChatMessage = async () => {
     if (!chatInput.trim() || isChatting) return;
     const userMsg = chatInput.trim();
@@ -750,42 +754,39 @@ export default function App() {
   const adjustedAi = getAdjustedAiMacros();
   const adjustedScanned = getScannedMacros();
 
-  const renderStaticAiFallbackCard = (showOfflineJumpButton = false) => {
+  const renderStaticAiFallbackCard = (mode: 'scanner' | 'planner' | 'coach') => {
     if (!staticAiUnavailable) return null;
     return (
       <div className={`p-4 rounded-2xl border space-y-3 ${darkMode ? "bg-amber-950/30 border-amber-500/40 text-amber-100" : "bg-amber-50 border-amber-300 text-amber-950"}`}>
         <div className="space-y-1">
-          <p className="font-bold text-sm">ШІ-сервер недоступний у статичному режимі</p>
+          <p className="font-bold text-sm">Статичний режим (GitHub Pages): ШІ-сервер недоступний</p>
           <p className={`text-xs leading-relaxed ${darkMode ? "text-amber-200/80" : "text-amber-800"}`}>
-            GitHub Pages розміщує лише статичні файли без серверного API для розпізнавання фото та генерації меню. Відкрийте серверну версію додатку або скористайтесь вбудованою офлайн-базою страв і штрих-кодів.
+            GitHub Pages розміщує сайт без серверної частини, тому розпізнавання по фото та чат із ШІ тут не працюють. Усі інші функції (сканер штрих-кодів, база готових страв, базовий планувальник раціону, щоденник і графіки) працюють автономно без додаткових налаштувань.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <a
-            href={HOSTED_BACKEND_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md transition-all"
-          >
-            <ExternalLink className="w-3.5 h-3.5" />
-            <span>Відкрити версію з ШІ (сервер)</span>
-          </a>
-          {showOfflineJumpButton && (
+          {mode === 'scanner' && (
             <button
               type="button"
               onClick={() => {
                 barcodeInputRef.current?.focus();
                 barcodeInputRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
               }}
-              className={`px-3.5 py-2 rounded-xl border font-bold text-xs transition-all ${darkMode ? "bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700" : "bg-white border-amber-300 text-amber-900 hover:bg-amber-100"}`}
+              className="px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-bold text-xs transition-all"
             >
-              Шукати в базі без ШІ
+              Перейти до бази страв і штрих-кодів (без ШІ)
+            </button>
+          )}
+          {mode === 'planner' && (
+            <button
+              type="button"
+              onClick={generateOfflineMealPlan}
+              className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition-all"
+            >
+              Скласти базовий план (без ШІ)
             </button>
           )}
         </div>
-        <p className={`text-[11px] ${darkMode ? "text-amber-300/70" : "text-amber-700"}`}>
-          Для підключення власного сервера вкажіть змінну <code>VITE_API_URL</code> під час збірки.
-        </p>
       </div>
     );
   };
@@ -1395,7 +1396,7 @@ export default function App() {
                   </div>
                 )}
 
-                {renderStaticAiFallbackCard(true)}
+                {renderStaticAiFallbackCard('scanner')}
 
                 {/* AI Analysis Result with Weight Adjustment */}
                 {aiAnalysisResult && (
@@ -1493,14 +1494,18 @@ export default function App() {
                   <option value="Вегетаріанська">Вегетаріанська</option>
                 </select>
 
-                <button onClick={generateMealPlan} disabled={isGeneratingPlan} className="flex items-center gap-2 px-6 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 text-white font-bold text-sm shadow-lg shadow-emerald-500/30 disabled:opacity-50">
+                <button onClick={generateMealPlan} disabled={isGeneratingPlan} className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 text-white font-bold text-sm shadow-lg shadow-emerald-500/30 disabled:opacity-50">
                   {isGeneratingPlan ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-                  <span>{mealPlan ? "Оновити план" : "Створити план"}</span>
+                  <span>{mealPlan ? "Оновити (ШІ)" : "Створити план (ШІ)"}</span>
+                </button>
+                <button onClick={generateOfflineMealPlan} className={`flex items-center gap-2 px-4 py-2.5 rounded-xl border font-bold text-sm transition-all ${darkMode ? "bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700" : "bg-slate-100 border-slate-200 text-slate-800 hover:bg-slate-200"}`}>
+                  <Calendar className="w-4 h-4 text-teal-400" />
+                  <span>Базовий план (без ШІ)</span>
                 </button>
               </div>
             </div>
 
-            {renderStaticAiFallbackCard(false)}
+            {renderStaticAiFallbackCard('planner')}
 
             {isGeneratingPlan && (
               <div className="p-12 rounded-3xl border bg-emerald-500/5 border-emerald-500/20 text-center space-y-3">
@@ -1572,9 +1577,14 @@ export default function App() {
               <div className={`p-12 rounded-3xl border text-center space-y-4 ${darkMode ? "bg-slate-900 border-slate-800" : "bg-white border-slate-200"}`}>
                 <Calendar className="w-12 h-12 text-emerald-500 mx-auto" />
                 <h3 className="text-xl font-bold">Створіть свій персональний план</h3>
-                <button onClick={generateMealPlan} className="px-6 py-3 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 text-white font-bold text-sm shadow-lg shadow-emerald-500/30">
-                  Згенерувати план харчування
-                </button>
+                <div className="flex flex-wrap justify-center gap-3">
+                  <button onClick={generateMealPlan} className="px-6 py-3 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 text-white font-bold text-sm shadow-lg shadow-emerald-500/30">
+                    Згенерувати план (ШІ)
+                  </button>
+                  <button onClick={generateOfflineMealPlan} className={`px-6 py-3 rounded-2xl border font-bold text-sm ${darkMode ? "bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700" : "bg-slate-100 border-slate-200 text-slate-800 hover:bg-slate-200"}`}>
+                    Базовий план (без ШІ)
+                  </button>
+                </div>
               </div>
             )}
           </div>
@@ -1689,7 +1699,7 @@ export default function App() {
 
               {staticAiUnavailable && (
                 <div className="p-4 pb-0">
-                  {renderStaticAiFallbackCard(false)}
+                  {renderStaticAiFallbackCard('coach')}
                 </div>
               )}
 

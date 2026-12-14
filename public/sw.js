@@ -1,4 +1,4 @@
-const CACHE_NAME = 'nutriai-cache-v2';
+const CACHE_NAME = 'nutriai-cache-v3';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -34,10 +34,10 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first for HTML navigation so deployments always show fresh code
+  // Network-first (no-store) for HTML navigation so deployments always load fresh assets
   if (req.mode === 'navigate' || req.destination === 'document') {
     event.respondWith(
-      fetch(req)
+      fetch(new Request(req.url, { cache: 'no-store' }))
         .then((res) => {
           if (res && res.ok) {
             const copy = res.clone();
@@ -50,12 +50,14 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Stale-while-revalidate for JS/CSS/images
+  // Stale-while-revalidate for JS/CSS/images; never cache HTML error pages as scripts/styles
   event.respondWith(
     caches.match(req).then((cached) => {
       const fetchPromise = fetch(req)
         .then((res) => {
-          if (res && res.ok) {
+          const ct = res.headers.get('content-type') || '';
+          const isAsset = /\.(js|css|png|svg|webp|woff2?)$/i.test(url.pathname);
+          if (res && res.ok && !(isAsset && ct.includes('text/html'))) {
             const copy = res.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
           }
