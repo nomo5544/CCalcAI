@@ -7,7 +7,7 @@ import React, { useState, useEffect, useRef } from "react";
 import {
   Flame, Utensils, Camera, Barcode, Calendar, Scale, Bot, Settings,
   HelpCircle, Plus, Trash2, RefreshCw, Droplet, Activity, Heart,
-  Sparkles, Send, Search, Download, X, Minus, CheckCircle2, Smartphone
+  Sparkles, Send, Search, Download, X, Minus, CheckCircle2, Smartphone, ExternalLink
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { PRODUCTS_DB, ProductItem, safeLoadJson, calculateDailyTargets } from "./data/products";
@@ -76,6 +76,14 @@ interface AiFoodResult {
 }
 
 const getTodayISO = () => new Date().toISOString().split('T')[0];
+
+const HOSTED_BACKEND_URL = (
+  (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_URL ||
+  "https://ais-pre-na6fs7av73aapo7w4lej3z-191404549608.europe-west2.run.app"
+).replace(/\/$/, "");
+
+const isStaticGithubHost = () =>
+  typeof window !== "undefined" && window.location.hostname.endsWith("github.io");
 
 const CATEGORY_LABELS: Record<MealItem['category'], string> = {
   breakfast: 'Сніданок',
@@ -181,12 +189,15 @@ export default function App() {
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
   const [barcodeDetectorSupported, setBarcodeDetectorSupported] = useState(false);
 
-  // Simple Barcode Scanner State + Editable Weight
+  // Simple Barcode & Dish Scanner State + Editable Weight
   const [barcodeQuery, setBarcodeQuery] = useState("");
+  const [catalogFilter, setCatalogFilter] = useState<'all' | 'dish' | 'product'>('all');
   const [isSearchingBarcode, setIsSearchingBarcode] = useState(false);
   const [scannedProduct, setScannedProduct] = useState<ProductItem | null>(null);
   const [scannedWeight, setScannedWeight] = useState<number>(100);
   const [scannedCategory, setScannedCategory] = useState<MealItem['category']>('snack');
+  const [staticAiUnavailable, setStaticAiUnavailable] = useState(false);
+  const barcodeInputRef = useRef<HTMLInputElement | null>(null);
 
   // Meal Planner State
   const [mealPlan, setMealPlan] = useState<MealPlan | null>(() =>
@@ -325,22 +336,68 @@ export default function App() {
     setTimeout(() => setToastMessage(null), 3500);
   };
 
-  // Safe JSON fetch helper (handles HTML 404 on GitHub Pages static hosting cleanly)
+  // Safe JSON fetch helper (routes static GitHub Pages builds to hosted backend when reachable)
   const postAiEndpoint = async (endpoint: string, payload: unknown) => {
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    const contentType = res.headers.get("content-type") || "";
-    if (!contentType.includes("application/json")) {
-      throw new Error("Сервер ШІ недоступний у статичному режимі (GitHub Pages). Скористайтесь офлайн-сканером штрих-кодів або запустіть повний сервер.");
+    const tryFetchJson = async (url: string, corsMode: boolean) => {
+      const res = await fetch(url, {
+        method: "POST",
+        mode: corsMode ? "cors" : "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const contentType = res.headers.get("content-type") || "";
+      if (!contentType.includes("application/json")) {
+        return { nonJson: true as const };
+      }
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Помилка запиту до ШІ");
+      }
+      return { nonJson: false as const, data };
+    };
+
+    const staticErrorMessage =
+      "Сервер ШІ недоступний у статичному режимі (GitHub Pages). Скористайтесь офлайн-базою страв і штрих-кодів або відкрийте серверну версію додатку.";
+
+    if (isStaticGithubHost()) {
+      try {
+        const remote = await tryFetchJson(`${HOSTED_BACKEND_URL}${endpoint}`, true);
+        if (remote.nonJson) {
+          setStaticAiUnavailable(true);
+          throw new Error(staticErrorMessage);
+        }
+        setStaticAiUnavailable(false);
+        return remote.data;
+      } catch (err: any) {
+        if (err instanceof TypeError || err?.message === staticErrorMessage) {
+          setStaticAiUnavailable(true);
+          throw new Error(staticErrorMessage);
+        }
+        throw err;
+      }
     }
-    const data = await res.json();
-    if (!res.ok) {
-      throw new Error(data.error || "Помилка запиту до ШІ");
+
+    const local = await tryFetchJson(endpoint, false);
+    if (!local.nonJson) {
+      setStaticAiUnavailable(false);
+      return local.data;
     }
-    return data;
+
+    try {
+      const remote = await tryFetchJson(`${HOSTED_BACKEND_URL}${endpoint}`, true);
+      if (remote.nonJson) {
+        setStaticAiUnavailable(true);
+        throw new Error(staticErrorMessage);
+      }
+      setStaticAiUnavailable(false);
+      return remote.data;
+    } catch (err: any) {
+      if (err instanceof TypeError || err?.message === staticErrorMessage) {
+        setStaticAiUnavailable(true);
+        throw new Error(staticErrorMessage);
+      }
+      throw err;
+    }
   };
 
   // Filter meals by selectedDate (legacy meals without date belong to today)
@@ -544,15 +601,17 @@ export default function App() {
     showToast("⚠️ Продукт не знайдено в базі. Спробуйте іншу назву або введіть штрих-код.");
   };
 
-  // Filtered quick-list suggestions as user types
-  const filteredProducts = barcodeQuery.trim()
-    ? PRODUCTS_DB.filter(
-        (p) =>
-          p.name.toLowerCase().includes(barcodeQuery.toLowerCase()) ||
-          p.barcode.includes(barcodeQuery.trim()) ||
-          (p.brand && p.brand.toLowerCase().includes(barcodeQuery.toLowerCase()))
-      )
-    : PRODUCTS_DB.slice(0, 6);
+  // Filtered quick-list suggestions (supports products + cooked dishes offline)
+  const filteredProducts = PRODUCTS_DB.filter((p) => {
+    if (catalogFilter !== 'all' && (p.kind || 'product') !== catalogFilter) return false;
+    if (!barcodeQuery.trim()) return true;
+    const q = barcodeQuery.toLowerCase();
+    return (
+      p.name.toLowerCase().includes(q) ||
+      p.barcode.includes(barcodeQuery.trim()) ||
+      (p.brand && p.brand.toLowerCase().includes(q))
+    );
+  }).slice(0, barcodeQuery.trim() ? 25 : 10);
 
   const getScannedMacros = () => {
     if (!scannedProduct) return { calories: 0, protein: 0, fat: 0, carbs: 0 };
@@ -690,6 +749,46 @@ export default function App() {
 
   const adjustedAi = getAdjustedAiMacros();
   const adjustedScanned = getScannedMacros();
+
+  const renderStaticAiFallbackCard = (showOfflineJumpButton = false) => {
+    if (!staticAiUnavailable) return null;
+    return (
+      <div className={`p-4 rounded-2xl border space-y-3 ${darkMode ? "bg-amber-950/30 border-amber-500/40 text-amber-100" : "bg-amber-50 border-amber-300 text-amber-950"}`}>
+        <div className="space-y-1">
+          <p className="font-bold text-sm">ШІ-сервер недоступний у статичному режимі</p>
+          <p className={`text-xs leading-relaxed ${darkMode ? "text-amber-200/80" : "text-amber-800"}`}>
+            GitHub Pages розміщує лише статичні файли без серверного API для розпізнавання фото та генерації меню. Відкрийте серверну версію додатку або скористайтесь вбудованою офлайн-базою страв і штрих-кодів.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <a
+            href={HOSTED_BACKEND_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md transition-all"
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+            <span>Відкрити версію з ШІ (сервер)</span>
+          </a>
+          {showOfflineJumpButton && (
+            <button
+              type="button"
+              onClick={() => {
+                barcodeInputRef.current?.focus();
+                barcodeInputRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+              }}
+              className={`px-3.5 py-2 rounded-xl border font-bold text-xs transition-all ${darkMode ? "bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700" : "bg-white border-amber-300 text-amber-900 hover:bg-amber-100"}`}
+            >
+              Шукати в базі без ШІ
+            </button>
+          )}
+        </div>
+        <p className={`text-[11px] ${darkMode ? "text-amber-300/70" : "text-amber-700"}`}>
+          Для підключення власного сервера вкажіть змінну <code>VITE_API_URL</code> під час збірки.
+        </p>
+      </div>
+    );
+  };
 
   return (
     <div className={`min-h-screen font-sans transition-colors duration-300 ${darkMode ? "bg-slate-950 text-slate-100" : "bg-slate-50 text-slate-900"}`}>
@@ -1011,7 +1110,7 @@ export default function App() {
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
 
-              {/* LEFT: Simple Working Barcode & Product Scanner (NO AI required) */}
+              {/* LEFT: Simple Working Barcode & Dish Lookup (NO AI required) */}
               <div className={`p-6 rounded-3xl border shadow-xl space-y-5 ${darkMode ? "bg-slate-900 border-slate-800" : "bg-white border-slate-200"}`}>
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
@@ -1019,8 +1118,8 @@ export default function App() {
                       <Barcode className="w-6 h-6" />
                     </div>
                     <div>
-                      <h3 className="font-bold text-lg">Сканер штрих-коду</h3>
-                      <p className="text-xs text-slate-400">Локальна база + OpenFoodFacts (без ШІ)</p>
+                      <h3 className="font-bold text-lg">Штрих-код і база страв</h3>
+                      <p className="text-xs text-slate-400">Готові страви + OpenFoodFacts (без ШІ)</p>
                     </div>
                   </div>
 
@@ -1043,8 +1142,9 @@ export default function App() {
                   <div className="relative flex-1">
                     <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
                     <input
+                      ref={barcodeInputRef}
                       type="text"
-                      placeholder="Введіть штрих-код (EAN) або назву продукту..."
+                      placeholder="Штрих-код (EAN) або назва страви / продукту..."
                       value={barcodeQuery}
                       onChange={(e) => setBarcodeQuery(e.target.value)}
                       className={`w-full pl-10 pr-4 py-2.5 rounded-xl border text-sm ${darkMode ? "bg-slate-800 border-slate-700 text-white" : "bg-slate-50 border-slate-200 text-slate-900"}`}
@@ -1064,7 +1164,11 @@ export default function App() {
                   <div className={`p-5 rounded-2xl border space-y-4 ${darkMode ? "bg-teal-950/30 border-teal-500/40" : "bg-teal-50 border-teal-300"}`}>
                     <div className="flex justify-between items-start gap-3">
                       <div>
-                        <span className="text-xs font-bold text-teal-400">Штрих-код: {scannedProduct.barcode}</span>
+                        <span className="text-xs font-bold text-teal-400">
+                          {scannedProduct.kind === 'dish' || scannedProduct.barcode.startsWith('dish-')
+                            ? 'Готова страва (офлайн база)'
+                            : `Штрих-код: ${scannedProduct.barcode}`}
+                        </span>
                         <h4 className="font-bold text-lg mt-0.5">{scannedProduct.name}</h4>
                         {scannedProduct.brand && <span className="text-xs text-slate-400">{scannedProduct.brand}</span>}
                       </div>
@@ -1161,17 +1265,41 @@ export default function App() {
                   </div>
                 )}
 
-                {/* Product quick list */}
-                <div className="space-y-2">
-                  <span className="text-xs font-semibold text-slate-400">
-                    {barcodeQuery.trim() ? 'Знайдено в локальній базі:' : 'Популярні продукти (натисніть для вибору):'}
-                  </span>
+                {/* Product & Dish quick list */}
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-400">
+                      {barcodeQuery.trim() ? 'Знайдено в базі:' : 'Оберіть готову страву або продукт:'}
+                    </span>
+                    <div className="flex gap-1">
+                      {[
+                        { id: 'all', label: 'Усі' },
+                        { id: 'dish', label: 'Страви' },
+                        { id: 'product', label: 'Продукти' },
+                      ].map((f) => (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => setCatalogFilter(f.id as 'all' | 'dish' | 'product')}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all ${
+                            catalogFilter === f.id
+                              ? "bg-teal-600 text-white"
+                              : darkMode
+                                ? "bg-slate-800 text-slate-400 hover:text-white"
+                                : "bg-slate-100 text-slate-600 hover:text-slate-900"
+                          }`}
+                        >
+                          {f.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                   <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
                     {filteredProducts.map((prod) => (
                       <button
                         key={prod.barcode}
                         onClick={() => {
-                          setBarcodeQuery(prod.barcode);
+                          setBarcodeQuery(prod.kind === 'dish' ? prod.name : prod.barcode);
                           setScannedProduct(prod);
                           setScannedWeight(prod.defaultWeight);
                         }}
@@ -1179,9 +1307,11 @@ export default function App() {
                       >
                         <div>
                           <span className="font-semibold block">{prod.name}</span>
-                          <span className="text-[11px] text-slate-400">{prod.barcode} • {prod.brand}</span>
+                          <span className="text-[11px] text-slate-400">
+                            {prod.kind === 'dish' ? 'Готова страва' : prod.barcode} • {prod.brand}
+                          </span>
                         </div>
-                        <span className="text-teal-400 font-bold">{prod.caloriesPer100g} ккал / 100г</span>
+                        <span className="text-teal-400 font-bold whitespace-nowrap ml-2">{prod.caloriesPer100g} ккал / 100г</span>
                       </button>
                     ))}
                   </div>
@@ -1264,6 +1394,8 @@ export default function App() {
                     <span className="font-medium text-sm">ШІ аналізує харчову цінність страви...</span>
                   </div>
                 )}
+
+                {renderStaticAiFallbackCard(true)}
 
                 {/* AI Analysis Result with Weight Adjustment */}
                 {aiAnalysisResult && (
@@ -1367,6 +1499,8 @@ export default function App() {
                 </button>
               </div>
             </div>
+
+            {renderStaticAiFallbackCard(false)}
 
             {isGeneratingPlan && (
               <div className="p-12 rounded-3xl border bg-emerald-500/5 border-emerald-500/20 text-center space-y-3">
@@ -1552,6 +1686,12 @@ export default function App() {
                   <p className="text-xs text-emerald-400">Готовий допомогти</p>
                 </div>
               </div>
+
+              {staticAiUnavailable && (
+                <div className="p-4 pb-0">
+                  {renderStaticAiFallbackCard(false)}
+                </div>
+              )}
 
               <div className="flex-1 p-6 overflow-y-auto space-y-4">
                 {chatMessages.map((msg, idx) => (
