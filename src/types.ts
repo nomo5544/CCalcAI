@@ -1,9 +1,17 @@
-export type TabId = 'diary' | 'scanner' | 'weight' | 'coach' | 'user' | 'support';
+export const APP_VERSION = '2.0.0';
+
+export type TabId = 'diary' | 'scanner' | 'weight' | 'coach' | 'user';
+
+export interface MealSection {
+  id: string;
+  title: string;
+  desc: string;
+}
 
 export interface MealItem {
   id: string;
   date?: string;
-  category: 'breakfast' | 'lunch' | 'dinner' | 'snack';
+  category: string;
   name: string;
   weight: number;
   calories: number;
@@ -63,27 +71,33 @@ export interface AiFoodResult {
   advice?: string;
 }
 
-export interface SupportTicket {
-  id: string;
-  subject: string;
-  message: string;
-  status: string;
-  date: string;
-}
-
 export interface ChatMessage {
   role: 'user' | 'model';
   content: string;
 }
 
-export const CATEGORY_LABELS: Record<MealItem['category'], string> = {
+export const DEFAULT_MEAL_SECTIONS: MealSection[] = [
+  { id: 'breakfast', title: '🍳 Сніданок', desc: 'Енергія на весь ранок' },
+  { id: 'lunch', title: '🍲 Обід', desc: 'Основний прийом їжі' },
+  { id: 'dinner', title: '🥗 Вечеря', desc: 'Легкі протеїни та овочі' },
+  { id: 'snack', title: '🍎 Перекус', desc: 'Протягом дня' },
+];
+
+export const CATEGORY_LABELS: Record<string, string> = {
   breakfast: 'Сніданок',
   lunch: 'Обід',
   dinner: 'Вечеря',
   snack: 'Перекус',
 };
 
-export const getTodayISO = (): string => new Date().toISOString().split('T')[0];
+export const toLocalISO = (date: Date): string => {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
+export const getTodayISO = (): string => toLocalISO(new Date());
 
 export const toFiniteNumber = (val: unknown, fallback: number, min = 0): number => {
   const num = Number(val);
@@ -134,17 +148,31 @@ export function sanitizeProfile(raw: unknown, idx = 0): UserProfile {
   };
 }
 
+export function sanitizeMealSections(raw: unknown): MealSection[] {
+  if (!Array.isArray(raw)) return DEFAULT_MEAL_SECTIONS;
+  const cleaned = raw
+    .filter((item): item is Record<string, unknown> => typeof item === 'object' && item !== null)
+    .map((s, idx) => ({
+      id: typeof s.id === 'string' && s.id.trim() ? s.id.trim() : `section-${idx + 1}`,
+      title: typeof s.title === 'string' && s.title.trim() ? s.title.trim() : 'Прийом їжі',
+      desc: typeof s.desc === 'string' ? s.desc.trim() : '',
+    }));
+  const seen = new Set<string>();
+  return cleaned.filter((s) => {
+    if (seen.has(s.id)) return false;
+    seen.add(s.id);
+    return true;
+  });
+}
+
 export function sanitizeMeals(raw: unknown): MealItem[] {
   if (!Array.isArray(raw)) return [];
-  const validCategories = new Set(['breakfast', 'lunch', 'dinner', 'snack']);
   return raw
     .filter((item): item is Record<string, unknown> => typeof item === 'object' && item !== null)
     .map((m, idx) => ({
       id: typeof m.id === 'string' && m.id ? m.id : `meal-${idx}-${Date.now()}`,
       date: typeof m.date === 'string' && m.date ? m.date : undefined,
-      category: validCategories.has(String(m.category))
-        ? (m.category as MealItem['category'])
-        : 'snack',
+      category: typeof m.category === 'string' && m.category.trim() ? m.category.trim() : 'snack',
       name: typeof m.name === 'string' && m.name.trim() ? m.name : 'Страва',
       weight: toFiniteNumber(m.weight, 100, 1),
       calories: toFiniteNumber(m.calories, 0, 0),
@@ -171,4 +199,8 @@ export function sanitizeWeightHistory(raw: unknown): WeightEntry[] {
       weight: Number(item.weight),
       bodyFat: Number.isFinite(Number(item.bodyFat)) ? Number(item.bodyFat) : undefined,
     }));
+}
+
+export function stripLeadingEmoji(title: string): string {
+  return title.replace(/^[\p{Extended_Pictographic}\uFE0F\u200D\s]+/u, '').trim() || title;
 }

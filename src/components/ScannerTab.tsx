@@ -13,14 +13,15 @@ import {
 import { PRODUCTS_DB, ProductItem } from '../data/products';
 import {
   AiFoodResult,
-  CATEGORY_LABELS,
   MealItem,
+  MealSection,
   toFiniteNumber,
 } from '../types';
 import { decodeBarcodeFromDataUrl, decodeBarcodeFromVideo } from '../utils/barcodeDecoder';
 
 interface ScannerTabProps {
   darkMode: boolean;
+  mealSections: MealSection[];
   staticAiUnavailable: boolean;
   onPostAi: <T>(endpoint: string, payload: unknown) => Promise<T>;
   onAddMeal: (meal: Omit<MealItem, 'id' | 'date' | 'time'>) => void;
@@ -67,17 +68,20 @@ function resizeImageDataUrl(dataUrl: string, maxDim = 1280): Promise<string> {
 
 const ScannerTab: React.FC<ScannerTabProps> = ({
   darkMode,
+  mealSections,
   staticAiUnavailable,
   onPostAi,
   onAddMeal,
   onOpenManualMeal,
   onShowToast,
 }) => {
+  const defaultMealCategory = mealSections[0]?.id || 'breakfast';
+  const defaultSnackCategory = mealSections.find((s) => s.id === 'snack')?.id || mealSections[mealSections.length - 1]?.id || defaultMealCategory;
   const [scanningImage, setScanningImage] = useState<string | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [aiAnalysisResult, setAiAnalysisResult] = useState<AiFoodResult | null>(null);
   const [aiAdjustedWeight, setAiAdjustedWeight] = useState<number>(200);
-  const [aiMealCategory, setAiMealCategory] = useState<MealItem['category']>('lunch');
+  const [aiMealCategory, setAiMealCategory] = useState<string>(defaultMealCategory);
   const [foodDescription, setFoodDescription] = useState('');
   const [photoMatchQuery, setPhotoMatchQuery] = useState('');
   const [showPhotoFallbackMatcher, setShowPhotoFallbackMatcher] = useState(false);
@@ -93,9 +97,18 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
   const [isSearchingBarcode, setIsSearchingBarcode] = useState(false);
   const [scannedProduct, setScannedProduct] = useState<ProductItem | null>(null);
   const [scannedWeight, setScannedWeight] = useState<number>(100);
-  const [scannedCategory, setScannedCategory] = useState<MealItem['category']>('snack');
+  const [scannedCategory, setScannedCategory] = useState<string>(defaultSnackCategory);
   const barcodeInputRef = useRef<HTMLInputElement | null>(null);
   const scannedCardRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (mealSections.length > 0 && !mealSections.some((s) => s.id === aiMealCategory)) {
+      setAiMealCategory(mealSections[0].id);
+    }
+    if (mealSections.length > 0 && !mealSections.some((s) => s.id === scannedCategory)) {
+      setScannedCategory(mealSections[mealSections.length - 1].id);
+    }
+  }, [mealSections, aiMealCategory, scannedCategory]);
 
   const stopCamera = useCallback(() => {
     const activeStream = cameraStreamRef.current;
@@ -599,16 +612,20 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
               <div className="flex gap-2">
                 <select
                   value={scannedCategory}
-                  onChange={(e) => setScannedCategory(e.target.value as MealItem['category'])}
+                  onChange={(e) => setScannedCategory(e.target.value)}
                   className={`px-3 py-2.5 rounded-xl border text-xs font-semibold ${
                     darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'
                   }`}
                 >
-                  {Object.entries(CATEGORY_LABELS).map(([k, label]) => (
-                    <option key={k} value={k}>
-                      {label}
-                    </option>
-                  ))}
+                  {mealSections.length > 0 ? (
+                    mealSections.map((section) => (
+                      <option key={section.id} value={section.id}>
+                        {section.title}
+                      </option>
+                    ))
+                  ) : (
+                    <option value="snack">Перекус</option>
+                  )}
                 </select>
                 <button
                   onClick={addScannedToDiary}
@@ -950,16 +967,20 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
               <div className="flex gap-2">
                 <select
                   value={aiMealCategory}
-                  onChange={(e) => setAiMealCategory(e.target.value as MealItem['category'])}
+                  onChange={(e) => setAiMealCategory(e.target.value)}
                   className={`px-3 py-2.5 rounded-xl border text-xs font-semibold ${
                     darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'
                   }`}
                 >
-                  {Object.entries(CATEGORY_LABELS).map(([k, label]) => (
-                    <option key={k} value={k}>
-                      {label}
-                    </option>
-                  ))}
+                  {mealSections.length > 0 ? (
+                    mealSections.map((section) => (
+                      <option key={section.id} value={section.id}>
+                        {section.title}
+                      </option>
+                    ))
+                  ) : (
+                    <option value="lunch">Обід</option>
+                  )}
                 </select>
                 <button
                   onClick={addAiResultToDiary}

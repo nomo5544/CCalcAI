@@ -1,26 +1,32 @@
 import React, { useState } from 'react';
-import { MealItem, toFiniteNumber } from '../types';
+import { MealItem, MealSection, toFiniteNumber } from '../types';
 
 interface AddMealModalProps {
   darkMode: boolean;
-  initialCategory: MealItem['category'];
+  mealSections: MealSection[];
+  initialCategory: string;
   onClose: () => void;
   onAdd: (meal: Omit<MealItem, 'id' | 'date' | 'time'>) => void;
 }
 
 const AddMealModal: React.FC<AddMealModalProps> = ({
   darkMode,
+  mealSections,
   initialCategory,
   onClose,
   onAdd,
 }) => {
-  const [category, setCategory] = useState<MealItem['category']>(initialCategory);
+  const defaultCategory = mealSections.some((s) => s.id === initialCategory)
+    ? initialCategory
+    : mealSections[0]?.id || 'breakfast';
+
+  const [category, setCategory] = useState<string>(defaultCategory);
   const [name, setName] = useState('');
-  const [weight, setWeight] = useState(200);
-  const [calories, setCalories] = useState(300);
-  const [protein, setProtein] = useState(15);
-  const [fat, setFat] = useState(10);
-  const [carbs, setCarbs] = useState(35);
+  const [weight, setWeight] = useState('200');
+  const [calories, setCalories] = useState('300');
+  const [protein, setProtein] = useState('15');
+  const [fat, setFat] = useState('10');
+  const [carbs, setCarbs] = useState('35');
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -45,7 +51,7 @@ const AddMealModal: React.FC<AddMealModalProps> = ({
       >
         <div className="flex justify-between items-center mb-6">
           <h3 className="text-xl font-bold">Додати страву до щоденника</h3>
-          <button onClick={onClose} className="p-2 text-slate-400 hover:text-white">
+          <button onClick={onClose} className="p-2 text-slate-400 hover:text-white" aria-label="Закрити">
             ✕
           </button>
         </div>
@@ -55,15 +61,20 @@ const AddMealModal: React.FC<AddMealModalProps> = ({
             <label className="text-xs font-semibold text-slate-400 mb-1 block">Прийом їжі</label>
             <select
               value={category}
-              onChange={(e) => setCategory(e.target.value as MealItem['category'])}
+              onChange={(e) => setCategory(e.target.value)}
               className={`w-full px-4 py-2.5 rounded-xl border text-sm ${
                 darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
               }`}
             >
-              <option value="breakfast">Сніданок</option>
-              <option value="lunch">Обід</option>
-              <option value="dinner">Вечеря</option>
-              <option value="snack">Перекус</option>
+              {mealSections.length > 0 ? (
+                mealSections.map((section) => (
+                  <option key={section.id} value={section.id}>
+                    {section.title}
+                  </option>
+                ))
+              ) : (
+                <option value="breakfast">Сніданок</option>
+              )}
             </select>
           </div>
 
@@ -88,7 +99,7 @@ const AddMealModal: React.FC<AddMealModalProps> = ({
                 type="number"
                 min={1}
                 value={weight}
-                onChange={(e) => setWeight(toFiniteNumber(e.target.value, 0, 0))}
+                onChange={(e) => setWeight(e.target.value)}
                 className={`w-full px-4 py-2.5 rounded-xl border text-sm ${
                   darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
                 }`}
@@ -100,7 +111,7 @@ const AddMealModal: React.FC<AddMealModalProps> = ({
                 type="number"
                 min={0}
                 value={calories}
-                onChange={(e) => setCalories(toFiniteNumber(e.target.value, 0, 0))}
+                onChange={(e) => setCalories(e.target.value)}
                 className={`w-full px-4 py-2.5 rounded-xl border text-sm ${
                   darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
                 }`}
@@ -114,8 +125,9 @@ const AddMealModal: React.FC<AddMealModalProps> = ({
               <input
                 type="number"
                 min={0}
+                step="0.1"
                 value={protein}
-                onChange={(e) => setProtein(toFiniteNumber(e.target.value, 0, 0))}
+                onChange={(e) => setProtein(e.target.value)}
                 className={`w-full px-3 py-2 rounded-xl border text-sm ${
                   darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
                 }`}
@@ -126,8 +138,9 @@ const AddMealModal: React.FC<AddMealModalProps> = ({
               <input
                 type="number"
                 min={0}
+                step="0.1"
                 value={fat}
-                onChange={(e) => setFat(toFiniteNumber(e.target.value, 0, 0))}
+                onChange={(e) => setFat(e.target.value)}
                 className={`w-full px-3 py-2 rounded-xl border text-sm ${
                   darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
                 }`}
@@ -138,8 +151,9 @@ const AddMealModal: React.FC<AddMealModalProps> = ({
               <input
                 type="number"
                 min={0}
+                step="0.1"
                 value={carbs}
-                onChange={(e) => setCarbs(toFiniteNumber(e.target.value, 0, 0))}
+                onChange={(e) => setCarbs(e.target.value)}
                 className={`w-full px-3 py-2 rounded-xl border text-sm ${
                   darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
                 }`}

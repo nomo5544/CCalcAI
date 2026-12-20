@@ -32,6 +32,46 @@ export default defineConfig(() => {
             if (fs.existsSync(idxFile)) {
               fs.copyFileSync(idxFile, path.resolve(distDir, '404.html'));
             }
+
+            // Inject complete precache asset list into dist/sw.js for full offline operation
+            const swFile = path.resolve(distDir, 'sw.js');
+            if (fs.existsSync(swFile)) {
+              const collected: string[] = [];
+              const walk = (dir: string) => {
+                for (const entry of fs.readdirSync(dir, {withFileTypes: true})) {
+                  const full = path.join(dir, entry.name);
+                  if (entry.isDirectory()) {
+                    walk(full);
+                    continue;
+                  }
+                  const rel = path.relative(distDir, full).replace(/\\/g, '/');
+                  if (
+                    rel === 'sw.js' ||
+                    rel === '404.html' ||
+                    rel === '.nojekyll' ||
+                    rel.endsWith('.map')
+                  ) {
+                    continue;
+                  }
+                  if (/\.(js|css|html|svg|png|webp|ico|woff2?|webmanifest)$/i.test(rel)) {
+                    collected.push(`./${rel}`);
+                  }
+                }
+              };
+              walk(distDir);
+              const unique = Array.from(new Set(collected)).sort();
+              const versionTag = `nutriai-cache-v6-${Date.now().toString(36)}`;
+              let swContent = fs.readFileSync(swFile, 'utf8');
+              swContent = swContent.replace(
+                /'\/\*__CACHE_VERSION__\*\/[^']*'/,
+                `'${versionTag}'`
+              );
+              swContent = swContent.replace(
+                '/*__PRECACHE_ASSETS__*/',
+                unique.map((u) => JSON.stringify(u)).join(',\n  ')
+              );
+              fs.writeFileSync(swFile, swContent, 'utf8');
+            }
           }
         },
       },

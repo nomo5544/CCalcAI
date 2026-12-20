@@ -7,28 +7,35 @@ import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useStat
 import {
   Bot,
   Camera,
-  Heart,
-  HelpCircle,
-  Scale,
+  Info,
+  Menu,
+  Moon,
   Sparkles,
+  Sun,
+  TrendingUp,
   User,
   Utensils,
+  X,
 } from 'lucide-react';
 import { calculateDailyTargets, safeLoadJson } from './data/products';
 import {
+  APP_VERSION,
   ChatMessage,
+  DEFAULT_MEAL_SECTIONS,
   DEFAULT_PROFILE,
   MealItem,
   MealPlan,
-  SupportTicket,
+  MealSection,
   TabId,
   UserProfile,
   WeightEntry,
   getTodayISO,
+  sanitizeMealSections,
   sanitizeMeals,
   sanitizeProfile,
   sanitizeWeightHistory,
   toFiniteNumber,
+  toLocalISO,
 } from './types';
 import { DiaryTab } from './components/DiaryTab';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
@@ -37,19 +44,54 @@ const ScannerTab = lazy(() => import('./components/ScannerTab'));
 const WeightTab = lazy(() => import('./components/WeightTab'));
 const CoachTab = lazy(() => import('./components/CoachTab'));
 const UserTab = lazy(() => import('./components/UserTab'));
-const SupportTab = lazy(() => import('./components/SupportTab'));
 const AddMealModal = lazy(() => import('./components/AddMealModal'));
+const AboutModal = lazy(() => import('./components/AboutModal'));
 
 const NAV_TABS: { id: TabId; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'diary', label: 'Щоденник', icon: Utensils },
-  { id: 'scanner', label: 'Штрих-код & Фото', icon: Camera },
-  { id: 'weight', label: 'Вага & Графіки', icon: Scale },
+  { id: 'scanner', label: 'Камера', icon: Camera },
+  { id: 'weight', label: 'Прогрес', icon: TrendingUp },
   { id: 'coach', label: 'ШІ Дієтолог', icon: Bot },
-  { id: 'user', label: 'Користувач', icon: User },
-  { id: 'support', label: 'Підтримка', icon: HelpCircle },
 ];
 
 const WATER_GOAL = 2500;
+const WATER_STORAGE_PREFIX = 'nutriai_water_';
+
+function loadInitialWaterMap(): Record<string, number> {
+  const today = getTodayISO();
+  const savedMap = safeLoadJson<Record<string, number> | null>(
+    'nutriai_water_by_date',
+    null,
+    (v) => typeof v === 'object' && v !== null && !Array.isArray(v)
+  );
+  if (savedMap) {
+    const clean: Record<string, number> = {};
+    for (const [k, v] of Object.entries(savedMap)) {
+      if (typeof k === 'string' && Number.isFinite(Number(v))) {
+        clean[k] = Math.max(0, Number(v));
+      }
+    }
+    return clean;
+  }
+
+  // Migrate legacy per-date keys (nutriai_water_YYYY-MM-DD)
+  const migrated: Record<string, number> = {};
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith(WATER_STORAGE_PREFIX) && key !== 'nutriai_water_by_date') {
+        const dateKey = key.slice(WATER_STORAGE_PREFIX.length);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) {
+          migrated[dateKey] = toFiniteNumber(localStorage.getItem(key), 0, 0);
+        }
+      }
+    }
+  } catch {}
+  if (migrated[today] === undefined) {
+    migrated[today] = 1500;
+  }
+  return migrated;
+}
 
 function TabFallback() {
   return (
@@ -70,8 +112,11 @@ export default function App() {
   });
 
   const [activeTab, setActiveTab] = useState<TabId>('diary');
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [aboutOpen, setAboutOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const menuContainerRef = useRef<HTMLDivElement | null>(null);
 
   const [profiles, setProfiles] = useState<UserProfile[]>(() => {
     const savedList = safeLoadJson<unknown[]>(
@@ -109,6 +154,15 @@ export default function App() {
   const todayISO = getTodayISO();
   const [selectedDate, setSelectedDate] = useState<string>(todayISO);
 
+  const [mealSections, setMealSections] = useState<MealSection[]>(() => {
+    const loaded = safeLoadJson<unknown>(
+      'nutriai_meal_sections',
+      DEFAULT_MEAL_SECTIONS,
+      (v) => Array.isArray(v)
+    );
+    return Array.isArray(loaded) ? sanitizeMealSections(loaded) : DEFAULT_MEAL_SECTIONS;
+  });
+
   const [meals, setMeals] = useState<MealItem[]>(() => {
     const fallbackMeals: MealItem[] = [
       {
@@ -141,14 +195,8 @@ export default function App() {
     return Array.isArray(loaded) ? sanitized : fallbackMeals;
   });
 
-  const [waterIntake, setWaterIntake] = useState<number>(() => {
-    try {
-      const saved = localStorage.getItem('nutriai_water_' + getTodayISO());
-      return saved !== null ? toFiniteNumber(saved, 1500, 0) : 1500;
-    } catch {
-      return 1500;
-    }
-  });
+  const [waterByDate, setWaterByDate] = useState<Record<string, number>>(loadInitialWaterMap);
+  const waterIntake = waterByDate[selectedDate] ?? 0;
 
   const [weightHistory, setWeightHistory] = useState<WeightEntry[]>(() => {
     const fallbackWeights: WeightEntry[] = [
@@ -189,23 +237,26 @@ export default function App() {
     },
   ]);
 
-  const [supportTickets, setSupportTickets] = useState<SupportTicket[]>(() =>
-    safeLoadJson(
-      'nutriai_support_tickets',
-      [
-        {
-          id: '1',
-          subject: 'Питання щодо синхронізації з Apple Health',
-          message: 'Синхронізація пройшла успішно, дякую!',
-          status: 'Вирішено',
-          date: '2026-12-10',
-        },
-      ],
-      (v) => Array.isArray(v)
-    )
-  );
+  const [addModalCategory, setAddModalCategory] = useState<string | null>(null);
 
-  const [addModalCategory, setAddModalCategory] = useState<MealItem['category'] | null>(null);
+  // Close menu on outside click / Escape
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (menuContainerRef.current && !menuContainerRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [menuOpen]);
 
   // Sync changes to localStorage (skip initial mount write)
   const mountedRef = useRef(false);
@@ -234,6 +285,13 @@ export default function App() {
   useEffect(() => {
     if (!mountedRef.current) return;
     try {
+      localStorage.setItem('nutriai_meal_sections', JSON.stringify(mealSections));
+    } catch {}
+  }, [mealSections]);
+
+  useEffect(() => {
+    if (!mountedRef.current) return;
+    try {
       localStorage.setItem('nutriai_meals', JSON.stringify(meals));
     } catch {}
   }, [meals]);
@@ -241,9 +299,9 @@ export default function App() {
   useEffect(() => {
     if (!mountedRef.current) return;
     try {
-      localStorage.setItem('nutriai_water_' + selectedDate, waterIntake.toString());
+      localStorage.setItem('nutriai_water_by_date', JSON.stringify(waterByDate));
     } catch {}
-  }, [waterIntake, selectedDate]);
+  }, [waterByDate]);
 
   useEffect(() => {
     if (!mountedRef.current) return;
@@ -267,45 +325,30 @@ export default function App() {
   }, [mealPlan]);
 
   useEffect(() => {
-    if (!mountedRef.current) return;
-    try {
-      localStorage.setItem('nutriai_support_tickets', JSON.stringify(supportTickets));
-    } catch {}
-  }, [supportTickets]);
-
-  useEffect(() => {
     mountedRef.current = true;
-    fetch('/api/health', { cache: 'no-store' })
-      .then(async (res) => {
-        const ct = res.headers.get('content-type') || '';
-        if (!ct.includes('application/json')) {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setStaticAiUnavailable(true);
+    } else {
+      fetch('/api/health', { cache: 'no-store' })
+        .then(async (res) => {
+          const ct = res.headers.get('content-type') || '';
+          if (!ct.includes('application/json')) {
+            setStaticAiUnavailable(true);
+            return;
+          }
+          const data = await res.json();
+          setStaticAiUnavailable(!res.ok || data?.aiConfigured === false);
+        })
+        .catch(() => {
           setStaticAiUnavailable(true);
-          return;
-        }
-        const data = await res.json();
-        setStaticAiUnavailable(!res.ok || data?.aiConfigured === false);
-      })
-      .catch(() => {
-        setStaticAiUnavailable(true);
-      });
+        });
+    }
     return () => {
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
       }
     };
   }, []);
-
-  // Load water when selectedDate changes
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem('nutriai_water_' + selectedDate);
-      if (saved !== null) {
-        setWaterIntake(toFiniteNumber(saved, 0, 0));
-      } else if (selectedDate !== getTodayISO()) {
-        setWaterIntake(0);
-      }
-    } catch {}
-  }, [selectedDate]);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -319,6 +362,10 @@ export default function App() {
   }, []);
 
   const postAiEndpoint = useCallback(async <T,>(endpoint: string, payload: unknown): Promise<T> => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setStaticAiUnavailable(true);
+      throw new Error('AI_UNAVAILABLE');
+    }
     let res: Response;
     try {
       res = await fetch(endpoint, {
@@ -385,7 +432,7 @@ export default function App() {
     return Array.from({ length: 7 }, (_, i) => {
       const d = new Date();
       d.setDate(d.getDate() - (6 - i));
-      const iso = d.toISOString().split('T')[0];
+      const iso = toLocalISO(d);
       return {
         label: iso.slice(5),
         calories: Math.round(totalsByDate.get(iso) || 0),
@@ -411,9 +458,32 @@ export default function App() {
     setMeals((prev) => prev.filter((m) => m.id !== id));
   }, []);
 
-  const handleUpdateWater = useCallback((delta: number) => {
-    setWaterIntake((prev) => Math.max(0, prev + delta));
-  }, []);
+  const handleAddMealSection = useCallback(
+    (title: string, desc: string) => {
+      const id = `section-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+      setMealSections((prev) => [...prev, { id, title, desc }]);
+      showToast(`✅ Картку "${title}" додано`);
+    },
+    [showToast]
+  );
+
+  const handleDeleteMealSection = useCallback(
+    (id: string) => {
+      setMealSections((prev) => prev.filter((s) => s.id !== id));
+      showToast('🗑️ Картку видалено');
+    },
+    [showToast]
+  );
+
+  const handleUpdateWater = useCallback(
+    (delta: number) => {
+      setWaterByDate((prev) => ({
+        ...prev,
+        [selectedDate]: Math.max(0, (prev[selectedDate] ?? 0) + delta),
+      }));
+    },
+    [selectedDate]
+  );
 
   const handleLogWeight = useCallback(
     (newW: number) => {
@@ -505,9 +575,12 @@ export default function App() {
   const handleExportHealthData = useCallback(() => {
     const exportPayload = {
       exportedAt: new Date().toISOString(),
+      version: APP_VERSION,
       profile,
       weightHistory,
+      mealSections,
       meals,
+      waterByDate,
       healthSync: {
         connected: healthSynced,
         stepsToday: syncedSteps,
@@ -522,24 +595,7 @@ export default function App() {
     a.click();
     URL.revokeObjectURL(url);
     showToast("📥 Дані здоров'я експортовано у JSON");
-  }, [healthSynced, meals, profile, showToast, syncedActiveCalories, syncedSteps, weightHistory]);
-
-  const handleAddTicket = useCallback(
-    (subject: string, message: string) => {
-      setSupportTickets((prev) => [
-        {
-          id: Date.now().toString(),
-          subject,
-          message,
-          status: 'Надіслано',
-          date: getTodayISO(),
-        },
-        ...prev,
-      ]);
-      showToast('✅ Звернення збережено!');
-    },
-    [showToast]
-  );
+  }, [healthSynced, mealSections, meals, profile, showToast, syncedActiveCalories, syncedSteps, waterByDate, weightHistory]);
 
   return (
     <div
@@ -566,63 +622,120 @@ export default function App() {
         }`}
       >
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-emerald-500 to-teal-400 flex items-center justify-center shadow-lg shadow-emerald-500/30 text-white font-bold text-xl">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-emerald-500 to-teal-400 flex items-center justify-center shadow-lg shadow-emerald-500/30 text-white font-bold text-xl flex-shrink-0">
               🍏
             </div>
-            <div>
-              <h1 className="font-extrabold text-lg tracking-tight bg-gradient-to-r from-emerald-400 to-teal-500 bg-clip-text text-transparent">
+            <div className="min-w-0">
+              <h1 className="font-extrabold text-lg tracking-tight bg-gradient-to-r from-emerald-400 to-teal-500 bg-clip-text text-transparent truncate">
                 NutriAI Pro
               </h1>
               <p className="text-xs text-slate-400 hidden sm:block">Калькулятор калорій, БЖВ &amp; PWA</p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-shrink-0">
             <PWAInstallButton darkMode={darkMode} />
 
+            {/* Profile button showing only the user's name */}
             <button
               onClick={() => setActiveTab('user')}
-              className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border transition-all ${
-                darkMode
-                  ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
-                  : 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200'
-              }`}
-              title="Вкладка користувача, профілі та цілі"
-            >
-              <User className="w-4 h-4 text-emerald-400" />
-              <span className="hidden md:inline">
-                {profile.name} • {profile.calorieTarget} ккал
-              </span>
-            </button>
-
-            <button
-              onClick={() => setDarkMode((prev) => !prev)}
-              className={`p-2 rounded-xl border transition-all ${
-                darkMode
-                  ? 'bg-slate-800 border-slate-700 text-amber-400 hover:bg-slate-700'
-                  : 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200'
-              }`}
-              title="Змінити тему"
-            >
-              {darkMode ? '☀️' : '🌙'}
-            </button>
-
-            <button
-              onClick={() => setActiveTab('user')}
-              className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border transition-all ${
-                healthSynced
-                  ? darkMode
-                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
-                    : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+              className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border transition-all max-w-[140px] sm:max-w-[200px] ${
+                activeTab === 'user'
+                  ? 'bg-emerald-600 border-emerald-500 text-white'
                   : darkMode
-                    ? 'bg-slate-800 text-slate-300 border-slate-700'
-                    : 'bg-white text-slate-700 border-slate-200'
+                    ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
+                    : 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200'
               }`}
-              title="Підключення здоров'я"
+              title={profile.name}
             >
-              <Heart className={`w-4 h-4 ${healthSynced ? 'text-rose-500 fill-rose-500' : ''}`} />
+              <User className={`w-4 h-4 flex-shrink-0 ${activeTab === 'user' ? 'text-white' : 'text-emerald-400'}`} />
+              <span className="truncate">{profile.name}</span>
             </button>
+
+            {/* Hamburger Menu (User, Theme, About) */}
+            <div className="relative" ref={menuContainerRef}>
+              <button
+                type="button"
+                onClick={() => setMenuOpen((prev) => !prev)}
+                className={`p-2 rounded-xl border transition-all ${
+                  menuOpen
+                    ? 'bg-emerald-600 border-emerald-500 text-white'
+                    : darkMode
+                      ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
+                      : 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200'
+                }`}
+                aria-label="Меню"
+                aria-expanded={menuOpen}
+              >
+                {menuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+              </button>
+
+              {menuOpen && (
+                <div
+                  className={`animate-scaleIn absolute right-0 mt-2 w-60 rounded-2xl border shadow-2xl p-2 z-50 space-y-1 ${
+                    darkMode ? 'bg-slate-900 border-slate-700/80 text-slate-100' : 'bg-white border-slate-200 text-slate-900'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('user');
+                      setMenuOpen(false);
+                    }}
+                    className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-colors ${
+                      activeTab === 'user'
+                        ? 'bg-emerald-600 text-white'
+                        : darkMode
+                          ? 'hover:bg-slate-800 text-slate-200'
+                          : 'hover:bg-slate-100 text-slate-800'
+                    }`}
+                  >
+                    <User className="w-4 h-4 text-emerald-400" />
+                    <span>Користувач</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDarkMode((prev) => !prev);
+                      setMenuOpen(false);
+                    }}
+                    className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-colors ${
+                      darkMode ? 'hover:bg-slate-800 text-slate-200' : 'hover:bg-slate-100 text-slate-800'
+                    }`}
+                  >
+                    <span className="flex items-center gap-3">
+                      {darkMode ? (
+                        <Sun className="w-4 h-4 text-amber-400" />
+                      ) : (
+                        <Moon className="w-4 h-4 text-indigo-500" />
+                      )}
+                      <span>Тема</span>
+                    </span>
+                    <span className="text-xs font-medium text-slate-400">
+                      {darkMode ? 'Темна' : 'Світла'}
+                    </span>
+                  </button>
+
+                  <div className={`my-1 border-t ${darkMode ? 'border-slate-800' : 'border-slate-200'}`} />
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAboutOpen(true);
+                      setMenuOpen(false);
+                    }}
+                    className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-colors ${
+                      darkMode ? 'hover:bg-slate-800 text-slate-200' : 'hover:bg-slate-100 text-slate-800'
+                    }`}
+                  >
+                    <Info className="w-4 h-4 text-teal-400" />
+                    <span>Про програму</span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </header>
@@ -664,6 +777,7 @@ export default function App() {
             profile={profile}
             selectedDate={selectedDate}
             onDateChange={setSelectedDate}
+            mealSections={mealSections}
             visibleMeals={visibleMeals}
             effectiveCalorieTarget={effectiveCalorieTarget}
             totalConsumedCalories={macroTotals.calories}
@@ -678,10 +792,10 @@ export default function App() {
             addActiveToGoal={addActiveToGoal}
             syncedActiveCalories={syncedActiveCalories}
             onUpdateWater={handleUpdateWater}
-            onOpenScanner={() => setActiveTab('scanner')}
-            onOpenUser={() => setActiveTab('user')}
             onOpenAddModal={(category) => setAddModalCategory(category)}
             onDeleteMeal={handleDeleteMeal}
+            onAddMealSection={handleAddMealSection}
+            onDeleteMealSection={handleDeleteMealSection}
           />
         )}
 
@@ -689,13 +803,14 @@ export default function App() {
           {activeTab === 'scanner' && (
             <ScannerTab
               darkMode={darkMode}
+              mealSections={mealSections}
               staticAiUnavailable={staticAiUnavailable}
               onPostAi={postAiEndpoint}
               onAddMeal={(meal) => {
                 handleAddMeal(meal);
                 setActiveTab('diary');
               }}
-              onOpenManualMeal={() => setAddModalCategory('lunch')}
+              onOpenManualMeal={() => setAddModalCategory(mealSections[0]?.id || 'breakfast')}
               onShowToast={showToast}
             />
           )}
@@ -707,8 +822,15 @@ export default function App() {
               effectiveCalorieTarget={effectiveCalorieTarget}
               weightHistory={weightHistory}
               weeklyDays={weeklyDays}
+              meals={meals}
+              mealSections={mealSections}
               onLogWeight={handleLogWeight}
               onDeleteWeight={handleDeleteWeight}
+              onDeleteMeal={handleDeleteMeal}
+              onOpenDate={(date) => {
+                setSelectedDate(date);
+                setActiveTab('diary');
+              }}
             />
           )}
 
@@ -730,6 +852,7 @@ export default function App() {
               darkMode={darkMode}
               profiles={profiles}
               profile={profile}
+              mealSections={mealSections}
               mealPlan={mealPlan}
               healthSynced={healthSynced}
               addActiveToGoal={addActiveToGoal}
@@ -760,17 +883,10 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'support' && (
-            <SupportTab
-              darkMode={darkMode}
-              supportTickets={supportTickets}
-              onAddTicket={handleAddTicket}
-            />
-          )}
-
           {addModalCategory && (
             <AddMealModal
               darkMode={darkMode}
+              mealSections={mealSections}
               initialCategory={addModalCategory}
               onClose={() => setAddModalCategory(null)}
               onAdd={(meal) => {
@@ -778,6 +894,14 @@ export default function App() {
                 setAddModalCategory(null);
                 showToast('✅ Страву успішно додано!');
               }}
+            />
+          )}
+
+          {aboutOpen && (
+            <AboutModal
+              darkMode={darkMode}
+              onClose={() => setAboutOpen(false)}
+              onShowToast={showToast}
             />
           )}
         </Suspense>

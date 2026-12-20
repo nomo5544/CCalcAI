@@ -27,9 +27,12 @@ class AppErrorBoundary extends React.Component<{ children: React.ReactNode }, Er
             <h2 className="text-xl font-bold">Виникла помилка відображення</h2>
             <p className="text-sm text-slate-400">{this.state.message}</p>
             <button
-              onClick={() => {
+              onClick={async () => {
                 try {
-                  localStorage.clear();
+                  if ('caches' in window) {
+                    const keys = await caches.keys();
+                    await Promise.all(keys.map((k) => caches.delete(k)));
+                  }
                 } catch {}
                 window.location.reload();
               }}

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   Calendar,
   Download,
@@ -13,6 +13,7 @@ import { buildOfflineMealPlan } from '../data/mealPlanner';
 import {
   MealItem,
   MealPlan,
+  MealSection,
   UserProfile,
   toFiniteNumber,
 } from '../types';
@@ -22,6 +23,7 @@ interface UserTabProps {
   darkMode: boolean;
   profiles: UserProfile[];
   profile: UserProfile;
+  mealSections: MealSection[];
   mealPlan: MealPlan | null;
   healthSynced: boolean;
   addActiveToGoal: boolean;
@@ -47,6 +49,7 @@ const UserTab: React.FC<UserTabProps> = ({
   darkMode,
   profiles,
   profile,
+  mealSections,
   mealPlan,
   healthSynced,
   addActiveToGoal,
@@ -71,6 +74,14 @@ const UserTab: React.FC<UserTabProps> = ({
   const [isGeneratingPlan, setIsGeneratingPlan] = useState(false);
   const [plannerGoal, setPlannerGoal] = useState('Схуднення та рельєф');
   const [plannerDiet, setPlannerDiet] = useState('Збалансована');
+  const goalSelectRef = useRef<HTMLSelectElement | null>(null);
+
+  const focusGoalSelector = () => {
+    goalSelectRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    window.setTimeout(() => {
+      goalSelectRef.current?.focus();
+    }, 250);
+  };
 
   const generateMealPlan = async () => {
     setIsGeneratingPlan(true);
@@ -381,6 +392,17 @@ const UserTab: React.FC<UserTabProps> = ({
               </p>
             </div>
           </div>
+          <button
+            type="button"
+            onClick={focusGoalSelector}
+            className={`px-3.5 py-2 rounded-xl border text-xs font-bold transition-all ${
+              darkMode
+                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/20'
+                : 'bg-emerald-50 border-emerald-300 text-emerald-700 hover:bg-emerald-100'
+            }`}
+          >
+            Змінити ціль
+          </button>
         </div>
 
         <form
@@ -492,6 +514,7 @@ const UserTab: React.FC<UserTabProps> = ({
             <div>
               <label className="text-xs font-semibold text-slate-400 mb-1 block">Мета</label>
               <select
+                ref={goalSelectRef}
                 name="goal"
                 defaultValue={profile.goal}
                 className={`w-full px-3.5 py-2 rounded-xl border text-sm ${
@@ -759,8 +782,13 @@ const UserTab: React.FC<UserTabProps> = ({
 
                   <button
                     onClick={() => {
+                      const preferred =
+                        idx === 0 ? 'breakfast' : idx === 1 ? 'lunch' : idx === 2 ? 'dinner' : 'snack';
+                      const targetCat = mealSections.some((s) => s.id === preferred)
+                        ? preferred
+                        : mealSections[idx]?.id || mealSections[0]?.id || preferred;
                       onAddMeal({
-                        category: idx === 0 ? 'breakfast' : idx === 1 ? 'lunch' : idx === 2 ? 'dinner' : 'snack',
+                        category: targetCat,
                         name: meal.title,
                         weight: 300,
                         calories: meal.calories,
