@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Download, Smartphone, X } from 'lucide-react';
 import { usePWAInstall, useOnlineStatus } from '../hooks/usePWAInstall';
+import ModalPortal from './ModalPortal';
 
 export const PWAInstallButton: React.FC<{ darkMode?: boolean }> = ({ darkMode = true }) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
@@ -36,8 +37,15 @@ export const PWAInstallButton: React.FC<{ darkMode?: boolean }> = ({ darkMode = 
       )}
 
       {showGuide && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
-          <div className={`w-full max-w-md rounded-3xl border p-6 shadow-2xl space-y-4 ${darkMode ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-900'}`}>
+        <ModalPortal onClose={() => setShowGuide(false)}>
+          <div
+            className="fixed inset-0 z-50 h-[100dvh] w-screen flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto overscroll-contain"
+            onClick={() => setShowGuide(false)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className={`animate-scaleIn my-auto w-full max-w-md max-h-[calc(100dvh-1.5rem)] overflow-y-auto rounded-3xl border p-6 shadow-2xl space-y-4 ${darkMode ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-900'}`}
+            >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Smartphone className="w-5 h-5 text-emerald-500" />
@@ -74,8 +82,9 @@ export const PWAInstallButton: React.FC<{ darkMode?: boolean }> = ({ darkMode = 
             >
               Зрозуміло
             </button>
+            </div>
           </div>
-        </div>
+        </ModalPortal>
       )}
     </>
   );

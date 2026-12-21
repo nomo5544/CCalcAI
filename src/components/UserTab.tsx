@@ -19,6 +19,7 @@ import {
   toFiniteNumber,
 } from '../types';
 import { AiUnavailableBanner } from './AiUnavailableBanner';
+import ModalPortal from './ModalPortal';
 
 interface UserTabProps {
   darkMode: boolean;
@@ -835,16 +836,17 @@ const UserTab: React.FC<UserTabProps> = ({
       </div>
 
       {confirmDeleteOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4"
-          onClick={() => setConfirmDeleteOpen(false)}
-        >
+        <ModalPortal onClose={() => setConfirmDeleteOpen(false)}>
           <div
-            onClick={(e) => e.stopPropagation()}
-            className={`animate-scaleIn w-full max-w-sm p-6 rounded-3xl border shadow-2xl space-y-4 ${
-              darkMode ? 'bg-slate-900 border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900'
-            }`}
+            className="fixed inset-0 z-50 h-[100dvh] w-screen bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 overflow-y-auto overscroll-contain"
+            onClick={() => setConfirmDeleteOpen(false)}
           >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className={`animate-scaleIn my-auto w-full max-w-sm max-h-[calc(100dvh-1.5rem)] overflow-y-auto p-6 rounded-3xl border shadow-2xl space-y-4 ${
+                darkMode ? 'bg-slate-900 border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900'
+              }`}
+            >
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-2xl bg-rose-500/15 text-rose-400 flex items-center justify-center flex-shrink-0">
                 <AlertTriangle className="w-5 h-5" />
@@ -879,8 +881,9 @@ const UserTab: React.FC<UserTabProps> = ({
                 Так, видалити
               </button>
             </div>
+            </div>
           </div>
-        </div>
+        </ModalPortal>
       )}
     </div>
   );

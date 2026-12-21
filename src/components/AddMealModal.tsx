@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { ArrowLeft, Camera, Minus, PencilLine, Plus, Search, X } from 'lucide-react';
 import { PRODUCTS_DB, ProductItem } from '../data/products';
 import { MealItem, MealSection, toFiniteNumber } from '../types';
+import ModalPortal from './ModalPortal';
 
 interface AddMealModalProps {
   darkMode: boolean;
@@ -117,16 +118,17 @@ const AddMealModal: React.FC<AddMealModalProps> = ({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4"
-      onClick={onClose}
-    >
+    <ModalPortal onClose={onClose}>
       <div
-        onClick={(e) => e.stopPropagation()}
-        className={`animate-scaleIn w-full max-w-lg max-h-[88vh] flex flex-col rounded-3xl border shadow-2xl overflow-hidden ${
-          darkMode ? 'bg-slate-900 border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900'
-        }`}
+        className="fixed inset-0 z-50 h-[100dvh] w-screen bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 overflow-y-auto overscroll-contain"
+        onClick={onClose}
       >
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className={`animate-scaleIn my-auto w-full max-w-lg max-h-[calc(100dvh-1.5rem)] sm:max-h-[88dvh] flex flex-col rounded-3xl border shadow-2xl overflow-hidden ${
+            darkMode ? 'bg-slate-900 border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900'
+          }`}
+        >
         {/* Header */}
         <div className={`px-6 py-4 border-b flex items-center justify-between gap-2 ${darkMode ? 'border-slate-800' : 'border-slate-200'}`}>
           <div className="flex items-center gap-2 min-w-0">
@@ -507,8 +509,9 @@ const AddMealModal: React.FC<AddMealModalProps> = ({
             </form>
           )}
         </div>
+        </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 };
 

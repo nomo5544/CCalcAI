@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Check, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { MealItem, MealSection, toFiniteNumber } from '../types';
+import ModalPortal from './ModalPortal';
 
 interface EditSectionModalProps {
   darkMode: boolean;
@@ -61,16 +62,17 @@ const EditSectionModal: React.FC<EditSectionModalProps> = ({
   const totalCalories = items.reduce((acc, m) => acc + m.calories, 0);
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4"
-      onClick={onClose}
-    >
+    <ModalPortal onClose={onClose}>
       <div
-        onClick={(e) => e.stopPropagation()}
-        className={`animate-scaleIn w-full max-w-lg max-h-[88vh] flex flex-col rounded-3xl border shadow-2xl overflow-hidden ${
-          darkMode ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-900'
-        }`}
+        className="fixed inset-0 z-50 h-[100dvh] w-screen bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 overflow-y-auto overscroll-contain"
+        onClick={onClose}
       >
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className={`animate-scaleIn my-auto w-full max-w-lg max-h-[calc(100dvh-1.5rem)] sm:max-h-[88dvh] flex flex-col rounded-3xl border shadow-2xl overflow-hidden ${
+            darkMode ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-900'
+          }`}
+        >
         {/* Header */}
         <div className={`px-6 py-4 border-b flex items-center justify-between gap-3 ${darkMode ? 'border-slate-800' : 'border-slate-200'}`}>
           <div className="min-w-0">
@@ -312,8 +314,9 @@ const EditSectionModal: React.FC<EditSectionModalProps> = ({
             )}
           </div>
         )}
+        </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 };
 

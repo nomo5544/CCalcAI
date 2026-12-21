@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { RefreshCw, WifiOff, X } from 'lucide-react';
 import { APP_VERSION } from '../types';
 import { checkAndApplyAppUpdate } from '../utils/appUpdate';
+import ModalPortal from './ModalPortal';
 
 interface AboutModalProps {
   darkMode: boolean;
@@ -25,16 +26,17 @@ const AboutModal: React.FC<AboutModalProps> = ({ darkMode, onClose, onShowToast 
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4"
-      onClick={onClose}
-    >
+    <ModalPortal onClose={onClose}>
       <div
-        onClick={(e) => e.stopPropagation()}
-        className={`animate-scaleIn w-full max-w-md p-6 sm:p-7 rounded-3xl border shadow-2xl space-y-5 ${
-          darkMode ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-900'
-        }`}
+        className="fixed inset-0 z-50 h-[100dvh] w-screen bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 overflow-y-auto overscroll-contain"
+        onClick={onClose}
       >
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className={`animate-scaleIn my-auto w-full max-w-md max-h-[calc(100dvh-1.5rem)] overflow-y-auto p-6 sm:p-7 rounded-3xl border shadow-2xl space-y-5 ${
+            darkMode ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-900'
+          }`}
+        >
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-emerald-500 to-teal-400 flex items-center justify-center shadow-lg shadow-emerald-500/30 text-2xl">
@@ -96,8 +98,9 @@ const AboutModal: React.FC<AboutModalProps> = ({ darkMode, onClose, onShowToast 
             <span>{isUpdating ? 'Оновлення...' : 'Оновити'}</span>
           </button>
         </div>
+        </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 };
 

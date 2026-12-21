@@ -58,11 +58,11 @@
 }
 
 .animate-fadeIn {
-  animation: fadeIn 0.2s ease-out both;
+  animation: fadeIn 0.2s ease-out backwards;
 }
 
 .animate-scaleIn {
-  animation: scaleIn 0.18s ease-out both;
+  animation: scaleIn 0.18s ease-out backwards;
 }
 
 .animate-toastIn {

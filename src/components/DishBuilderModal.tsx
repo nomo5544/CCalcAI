@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { ChefHat, Minus, Plus, Search, Trash2, UtensilsCrossed, X } from 'lucide-react';
 import { ProductItem } from '../data/products';
 import { MealItem, MealSection, toFiniteNumber } from '../types';
+import ModalPortal from './ModalPortal';
 
 interface SelectedIngredient {
   product: ProductItem;
@@ -125,16 +126,17 @@ export const DishBuilderModal: React.FC<DishBuilderModalProps> = ({
   const canSave = dishName.trim().length > 0 && selected.length > 0 && totals.weight > 0;
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4"
-      onClick={onClose}
-    >
+    <ModalPortal onClose={onClose}>
       <div
-        onClick={(e) => e.stopPropagation()}
-        className={`animate-scaleIn w-full max-w-xl max-h-[90vh] flex flex-col rounded-3xl border shadow-2xl overflow-hidden ${
-          darkMode ? 'bg-slate-900 border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900'
-        }`}
+        className="fixed inset-0 z-50 h-[100dvh] w-screen bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 overflow-y-auto overscroll-contain"
+        onClick={onClose}
       >
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className={`animate-scaleIn my-auto w-full max-w-xl max-h-[calc(100dvh-1.5rem)] sm:max-h-[90dvh] flex flex-col rounded-3xl border shadow-2xl overflow-hidden ${
+            darkMode ? 'bg-slate-900 border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900'
+          }`}
+        >
         <div
           className={`px-6 py-4 border-b flex items-center justify-between gap-3 ${
             darkMode ? 'border-slate-800' : 'border-slate-200'
@@ -405,8 +407,9 @@ export const DishBuilderModal: React.FC<DishBuilderModalProps> = ({
             </div>
           </div>
         </div>
+        </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 };
 
