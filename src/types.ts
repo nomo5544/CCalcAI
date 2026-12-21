@@ -1,4 +1,4 @@
-export const APP_VERSION = '0.4.1-beta.14';
+export const APP_VERSION = '0.5.1-beta.16';
 
 export type TabId = 'diary' | 'scanner' | 'weight' | 'coach' | 'user';
 

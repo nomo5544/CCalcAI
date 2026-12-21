@@ -33,6 +33,30 @@
   }
 }
 
+@keyframes waterTick {
+  0% {
+    opacity: 0.45;
+    transform: translateY(10px) scale(0.86);
+  }
+  55% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.08);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes waterFill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
 .animate-fadeIn {
   animation: fadeIn 0.2s ease-out both;
 }
@@ -44,3 +68,13 @@
 .animate-toastIn {
   animation: toastIn 0.22s ease-out both;
 }
+
+.animate-waterTick {
+  animation: waterTick 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-waterFill {
+  animation: waterFill 1s linear forwards;
+  transform-origin: left center;
+}
+
