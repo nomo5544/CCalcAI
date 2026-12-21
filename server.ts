@@ -3,7 +3,7 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import dotenv from "dotenv";
-import { GoogleGenAI, Type } from "@google/genai";
+import { GoogleGenAI } from "@google/genai";
 
 dotenv.config();
 
@@ -35,6 +35,8 @@ const ai = new GoogleGenAI({
   },
 });
 
+const PRIMARY_MODEL = "gemini-helium";
+
 function parseAiJson(text: string | undefined): any {
   const raw = (text || "{}")
     .replace(/^```json\s*/i, "")
@@ -42,6 +44,41 @@ function parseAiJson(text: string | undefined): any {
     .replace(/\s*```$/, "")
     .trim();
   return JSON.parse(raw);
+}
+
+function formatAiErrorMessage(error: unknown, fallback: string): string {
+  const raw = error instanceof Error ? error.message : String(error || "");
+  if (/503|UNAVAILABLE|high demand/i.test(raw)) {
+    return "Сервіс ШІ тимчасово перевантажений. Спробуйте ще раз за кілька секунд.";
+  }
+  if (/429|RESOURCE_EXHAUSTED|quota/i.test(raw)) {
+    return "Перевищено ліміт запитів до ШІ. Спробуйте трохи пізніше.";
+  }
+  if (/403|PERMISSION_DENIED|API_KEY_INVALID|401/i.test(raw)) {
+    return "Немає доступу до сервісу ШІ. Перевірте налаштування ключа в Settings > Secrets.";
+  }
+  return fallback;
+}
+
+async function runInteractionWithRetry<T>(
+  operation: () => Promise<T>,
+  attempts = 2
+): Promise<T> {
+  let lastError: unknown;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      return await operation();
+    } catch (err) {
+      lastError = err;
+      const msg = err instanceof Error ? err.message : String(err || "");
+      const retryable = /503|UNAVAILABLE|high demand|timeout|ECONNRESET/i.test(msg);
+      if (!retryable || i === attempts - 1) {
+        throw err;
+      }
+      await new Promise((r) => setTimeout(r, 700 * (i + 1)));
+    }
+  }
+  throw lastError;
 }
 
 // API Routes
@@ -55,19 +92,24 @@ app.post("/api/analyze-food", async (req, res) => {
       return res.status(400).json({ error: "Потрібно надати фото, опис або штрих-код продукту" });
     }
 
-    const contents: any[] = [];
-    if (imageBase64) {
+    const inputBlocks: Array<
+      | { type: "image"; mime_type: string; data: string }
+      | { type: "text"; text: string }
+    > = [];
+
+    if (imageBase64 && typeof imageBase64 === "string") {
       const mimeMatch = imageBase64.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,/);
       const mimeType = mimeMatch ? mimeMatch[1] : "image/jpeg";
       const base64Data = imageBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, "");
-      contents.push({
-        inlineData: {
-          mimeType,
-          data: base64Data,
-        },
+      inputBlocks.push({
+        type: "image",
+        mime_type: mimeType,
+        data: base64Data,
       });
     }
-    contents.push({
+
+    inputBlocks.push({
+      type: "text",
       text: barcode
         ? `Визнач назву, вагу, калорії, білки, жири та вуглеводи для продукту за штрих-кодом або назвою: "${barcode}".`
         : description
@@ -75,38 +117,44 @@ app.post("/api/analyze-food", async (req, res) => {
           : "Детально проаналізуй цю страву чи продукт на фото. Визнач назву, приблизну вагу порції в грамах, калорії, білки, жири, вуглеводи, інгредієнти та коротку пораду щодо харчування.",
     });
 
-    const response = await ai.models.generateContent({
-      model: "gemini-4-hydrogen",
-      contents: { parts: contents },
-      config: {
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            name: { type: Type.STRING, description: "Назва продукту або страви українською" },
-            weightGrams: { type: Type.NUMBER, description: "Приблизна вага в грамах" },
-            calories: { type: Type.NUMBER, description: "Калорії (ккал)" },
-            protein: { type: Type.NUMBER, description: "Білки (г)" },
-            fat: { type: Type.NUMBER, description: "Жири (г)" },
-            carbs: { type: Type.NUMBER, description: "Вуглеводи (г)" },
-            ingredients: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-              description: "Список інгредієнтів або склад",
-            },
-            advice: { type: Type.STRING, description: "Коротка порада або коментар дієтолога українською" },
-          },
-          required: ["name", "weightGrams", "calories", "protein", "fat", "carbs"],
-        },
-        systemInstruction:
+    const interaction = await runInteractionWithRetry(() =>
+      ai.interactions.create({
+        model: PRIMARY_MODEL,
+        input: inputBlocks,
+        store: false,
+        system_instruction:
           "Ти професійний нутріціолог та дієтолог. Аналізуй їжу точно і повертай результат виключно у вказаному JSON форматі українською мовою.",
-      },
-    });
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: {
+            type: "object",
+            properties: {
+              name: { type: "string", description: "Назва продукту або страви українською" },
+              weightGrams: { type: "number", description: "Приблизна вага в грамах" },
+              calories: { type: "number", description: "Калорії (ккал)" },
+              protein: { type: "number", description: "Білки (г)" },
+              fat: { type: "number", description: "Жири (г)" },
+              carbs: { type: "number", description: "Вуглеводи (г)" },
+              ingredients: {
+                type: "array",
+                items: { type: "string" },
+                description: "Список інгредієнтів або склад",
+              },
+              advice: { type: "string", description: "Коротка порада або коментар дієтолога українською" },
+            },
+            required: ["name", "weightGrams", "calories", "protein", "fat", "carbs"],
+          },
+        },
+      })
+    );
 
-    res.json(parseAiJson(response.text));
+    res.json(parseAiJson(interaction.output_text));
   } catch (error: any) {
     console.error("Error analyzing food:", error);
-    res.status(500).json({ error: error.message || "Помилка аналізу їжі через ШІ" });
+    res.status(502).json({
+      error: formatAiErrorMessage(error, "Помилка аналізу їжі через ШІ"),
+    });
   }
 });
 
@@ -119,46 +167,52 @@ app.post("/api/meal-planner", async (req, res) => {
 
     const prompt = `Створи денний план харчування (сніданок, обід, вечеря, перекус) для цілі: "${goal || "схуднення"}", тип дієти: "${dietType || "збалансована"}", ціль калорій: ${calorieTarget || 2000} ккал. Додаткові побажання: "${preferences || "немає"}".`;
 
-    const response = await ai.models.generateContent({
-      model: "gemini-4-hydrogen",
-      contents: prompt,
-      config: {
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            totalCalories: { type: Type.NUMBER },
-            totalProtein: { type: Type.NUMBER },
-            totalFat: { type: Type.NUMBER },
-            totalCarbs: { type: Type.NUMBER },
-            meals: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  type: { type: Type.STRING, description: "Сніданок / Обід / Вечеря / Перекус" },
-                  title: { type: Type.STRING },
-                  calories: { type: Type.NUMBER },
-                  protein: { type: Type.NUMBER },
-                  fat: { type: Type.NUMBER },
-                  carbs: { type: Type.NUMBER },
-                  recipe: { type: Type.STRING, description: "Короткий рецепт приготування" },
+    const interaction = await runInteractionWithRetry(() =>
+      ai.interactions.create({
+        model: PRIMARY_MODEL,
+        input: prompt,
+        store: false,
+        system_instruction:
+          "Ти професійний дієтолог. Складай збалансовані, смачні та реалістичні плани харчування українською мовою.",
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: {
+            type: "object",
+            properties: {
+              totalCalories: { type: "number" },
+              totalProtein: { type: "number" },
+              totalFat: { type: "number" },
+              totalCarbs: { type: "number" },
+              meals: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    type: { type: "string", description: "Сніданок / Обід / Вечеря / Перекус" },
+                    title: { type: "string" },
+                    calories: { type: "number" },
+                    protein: { type: "number" },
+                    fat: { type: "number" },
+                    carbs: { type: "number" },
+                    recipe: { type: "string", description: "Короткий рецепт приготування" },
+                  },
+                  required: ["type", "title", "calories", "protein", "fat", "carbs", "recipe"],
                 },
-                required: ["type", "title", "calories", "protein", "fat", "carbs", "recipe"],
               },
             },
+            required: ["totalCalories", "totalProtein", "totalFat", "totalCarbs", "meals"],
           },
-          required: ["totalCalories", "totalProtein", "totalFat", "totalCarbs", "meals"],
         },
-        systemInstruction:
-          "Ти професійний дієтолог. Складай збалансовані, смачні та реалістичні плани харчування українською мовою.",
-      },
-    });
+      })
+    );
 
-    res.json(parseAiJson(response.text));
+    res.json(parseAiJson(interaction.output_text));
   } catch (error: any) {
     console.error("Error meal planner:", error);
-    res.status(500).json({ error: error.message || "Помилка генерації плану харчування" });
+    res.status(502).json({
+      error: formatAiErrorMessage(error, "Помилка генерації плану харчування"),
+    });
   }
 });
 
@@ -181,18 +235,21 @@ app.post("/api/coach-chat", async (req, res) => {
       ? `Історія діалогу:\n${historyContext}\n\nНове запитання користувача: ${lastMessage}`
       : lastMessage;
 
-    const response = await ai.models.generateContent({
-      model: "gemini-4-hydrogen",
-      contents: prompt,
-      config: {
-        systemInstruction: `Ти персональний ШІ-дієтолог та тренер у додатку NutriAI. Користувач має контекст: ${JSON.stringify(userContext || {})}. Давай корисні, мотивуючі, науково обґрунтовані поради щодо харчування, БЖВ, схуднення та тренувань українською мовою.`,
-      },
-    });
+    const interaction = await runInteractionWithRetry(() =>
+      ai.interactions.create({
+        model: PRIMARY_MODEL,
+        input: prompt,
+        store: false,
+        system_instruction: `Ти персональний ШІ-дієтолог та тренер у додатку NutriAI. Користувач має контекст: ${JSON.stringify(userContext || {})}. Давай корисні, мотивуючі, науково обґрунтовані поради щодо харчування, БЖВ, схуднення та тренувань українською мовою.`,
+      })
+    );
 
-    res.json({ reply: response.text });
+    res.json({ reply: interaction.output_text || "" });
   } catch (error: any) {
     console.error("Error coach chat:", error);
-    res.status(500).json({ error: error.message || "Помилка чату з дієтологом" });
+    res.status(502).json({
+      error: formatAiErrorMessage(error, "Помилка чату з дієтологом"),
+    });
   }
 });
 
@@ -232,4 +289,3 @@ async function startServer() {
 }
 
 startServer();
-

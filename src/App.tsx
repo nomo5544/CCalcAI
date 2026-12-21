@@ -326,9 +326,11 @@ export default function App() {
 
   useEffect(() => {
     mountedRef.current = true;
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      setStaticAiUnavailable(true);
-    } else {
+    const checkAiAvailability = () => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setStaticAiUnavailable(true);
+        return;
+      }
       fetch('/api/health', { cache: 'no-store' })
         .then(async (res) => {
           const ct = res.headers.get('content-type') || '';
@@ -342,8 +344,15 @@ export default function App() {
         .catch(() => {
           setStaticAiUnavailable(true);
         });
-    }
+    };
+
+    checkAiAvailability();
+    window.addEventListener('online', checkAiAvailability);
+    window.addEventListener('offline', checkAiAvailability);
+
     return () => {
+      window.removeEventListener('online', checkAiAvailability);
+      window.removeEventListener('offline', checkAiAvailability);
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
       }
@@ -452,6 +461,14 @@ export default function App() {
       setMeals((prev) => [item, ...prev]);
     },
     [selectedDate]
+  );
+
+  const handleUpdateMeal = useCallback(
+    (updated: MealItem) => {
+      setMeals((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
+      showToast('✅ Страву оновлено!');
+    },
+    [showToast]
   );
 
   const handleDeleteMeal = useCallback((id: string) => {
@@ -701,21 +718,16 @@ export default function App() {
                       setDarkMode((prev) => !prev);
                       setMenuOpen(false);
                     }}
-                    className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-colors ${
+                    className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-colors ${
                       darkMode ? 'hover:bg-slate-800 text-slate-200' : 'hover:bg-slate-100 text-slate-800'
                     }`}
                   >
-                    <span className="flex items-center gap-3">
-                      {darkMode ? (
-                        <Sun className="w-4 h-4 text-amber-400" />
-                      ) : (
-                        <Moon className="w-4 h-4 text-indigo-500" />
-                      )}
-                      <span>Тема</span>
-                    </span>
-                    <span className="text-xs font-medium text-slate-400">
-                      {darkMode ? 'Темна' : 'Світла'}
-                    </span>
+                    {darkMode ? (
+                      <Sun className="w-4 h-4 text-amber-400" />
+                    ) : (
+                      <Moon className="w-4 h-4 text-indigo-500" />
+                    )}
+                    <span>Тема</span>
                   </button>
 
                   <div className={`my-1 border-t ${darkMode ? 'border-slate-800' : 'border-slate-200'}`} />
@@ -793,6 +805,7 @@ export default function App() {
             syncedActiveCalories={syncedActiveCalories}
             onUpdateWater={handleUpdateWater}
             onOpenAddModal={(category) => setAddModalCategory(category)}
+            onUpdateMeal={handleUpdateMeal}
             onDeleteMeal={handleDeleteMeal}
             onAddMealSection={handleAddMealSection}
             onDeleteMealSection={handleDeleteMealSection}
@@ -889,6 +902,10 @@ export default function App() {
               mealSections={mealSections}
               initialCategory={addModalCategory}
               onClose={() => setAddModalCategory(null)}
+              onOpenCamera={() => {
+                setAddModalCategory(null);
+                setActiveTab('scanner');
+              }}
               onAdd={(meal) => {
                 handleAddMeal(meal);
                 setAddModalCategory(null);

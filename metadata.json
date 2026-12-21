@@ -1,6 +1,6 @@
 {
   "name": "NutriAI - Калькулятор калорій та планувальник",
   "description": "Сучасний калькулятор калорій з розпізнаванням їжі по фото, штрих-кодами, планом харчування та інтеграцією зі здоров'ям.",
-  "requestFramePermissions": [],
+  "requestFramePermissions": ["camera"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

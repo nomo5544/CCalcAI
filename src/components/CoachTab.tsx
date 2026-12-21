@@ -47,6 +47,8 @@ const CoachTab: React.FC<CoachTabProps> = ({
         raw === 'AI_UNAVAILABLE'
           ? 'Чат із ШІ зараз недоступний — скористайтесь базовими інструментами щоденника та планом раціону.'
           : raw;
+      onSetChatMessages(chatMessages);
+      setChatInput(userMsg);
       onShowToast('❌ ' + message);
     } finally {
       setIsChatting(false);
@@ -65,7 +67,11 @@ const CoachTab: React.FC<CoachTabProps> = ({
           darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
         }`}
       >
-        <div className="p-4 border-b border-slate-800 flex items-center gap-3 bg-slate-800/30">
+        <div
+          className={`p-4 border-b flex items-center gap-3 ${
+            darkMode ? 'border-slate-800 bg-slate-800/30' : 'border-slate-200 bg-slate-50'
+          }`}
+        >
           <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-emerald-500 to-teal-400 flex items-center justify-center text-white font-bold">
             🤖
           </div>
@@ -111,7 +117,11 @@ const CoachTab: React.FC<CoachTabProps> = ({
           )}
         </div>
 
-        <div className="p-4 border-t border-slate-800 bg-slate-800/20 flex gap-3">
+        <div
+          className={`p-4 border-t flex gap-3 ${
+            darkMode ? 'border-slate-800 bg-slate-800/20' : 'border-slate-200 bg-slate-50'
+          }`}
+        >
           <input
             type="text"
             placeholder="Запитайте про калорії, вечерю чи тренування..."
