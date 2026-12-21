@@ -518,16 +518,25 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
   };
 
   return (
-    <div className="space-y-8 animate-fadeIn max-w-5xl mx-auto">
-      <div className="text-center space-y-2">
-        <h2 className="text-3xl font-extrabold tracking-tight">Сканер штрих-кодів та Фото-розпізнавання</h2>
-        <p className="text-slate-400 text-sm max-w-2xl mx-auto">
-          Швидкий пошук за штрих-кодом або назвою (працює офлайн на всіх пристроях), а також фото-підбір страв з точним корегуванням ваги.
-        </p>
+    <div className="space-y-6 animate-fadeIn max-w-5xl mx-auto">
+      {/* Compose dish button placed above the Barcode block */}
+      <div className="flex justify-center sm:justify-start">
+        <button
+          type="button"
+          onClick={() => setShowDishBuilder(true)}
+          className={`px-5 py-2.5 rounded-2xl border font-bold text-sm flex items-center gap-2 shadow-md transition-all ${
+            darkMode
+              ? 'bg-amber-500/15 border-amber-500/40 text-amber-300 hover:bg-amber-500/25'
+              : 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100'
+          }`}
+        >
+          <ChefHat className="w-4 h-4" />
+          <span>Скласти страву</span>
+        </button>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-        {/* LEFT: Universal Barcode & Dish Lookup */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* Card 1: Barcode Scanner */}
         <div
           className={`p-6 rounded-3xl border shadow-xl space-y-5 ${
             darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
@@ -539,8 +548,8 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
                 <Barcode className="w-6 h-6" />
               </div>
               <div>
-                <h3 className="font-bold text-lg">Штрих-код і база страв</h3>
-                <p className="text-xs text-slate-400">Штрих-коди, власні страви та інгредієнти</p>
+                <h3 className="font-bold text-lg">Штрих-код</h3>
+                <p className="text-xs text-slate-400">Пошук та сканування за кодом або назвою</p>
               </div>
             </div>
 
@@ -771,48 +780,48 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
             </div>
           )}
 
-          <div className="space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-slate-400">
-                {barcodeQuery.trim() ? 'Знайдено в базі:' : 'База страв, інгредієнтів і продуктів:'}
-              </span>
+        </div>
+
+        {/* Card 2: Separate Dish Database Block */}
+        <div
+          className={`p-6 rounded-3xl border shadow-xl space-y-4 ${
+            darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+          }`}
+        >
+          <div className="flex items-center gap-3">
+            <div className="w-11 h-11 rounded-2xl bg-amber-500/20 text-amber-400 flex items-center justify-center">
+              <UtensilsCrossed className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="font-bold text-lg">База страв</h3>
+              <p className="text-xs text-slate-400">Готові страви, інгредієнти та продукти</p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              { id: 'all', label: 'Усі' },
+              { id: 'dish', label: 'Страви' },
+              { id: 'ingredient', label: 'Інгредієнти' },
+              { id: 'product', label: 'Продукти' },
+            ].map((f) => (
               <button
+                key={f.id}
                 type="button"
-                onClick={() => setShowDishBuilder(true)}
-                className={`px-2.5 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-all ${
-                  darkMode
-                    ? 'bg-amber-500/15 border-amber-500/40 text-amber-300 hover:bg-amber-500/25'
-                    : 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100'
+                onClick={() => setCatalogFilter(f.id as 'all' | 'dish' | 'ingredient' | 'product')}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all ${
+                  catalogFilter === f.id
+                    ? 'bg-teal-600 text-white'
+                    : darkMode
+                      ? 'bg-slate-800 text-slate-400 hover:text-white'
+                      : 'bg-slate-100 text-slate-600 hover:text-slate-900'
                 }`}
               >
-                <ChefHat className="w-3.5 h-3.5" />
-                <span>Скласти страву</span>
+                {f.label}
               </button>
-            </div>
-            <div className="flex flex-wrap gap-1">
-              {[
-                { id: 'all', label: 'Усі' },
-                { id: 'dish', label: 'Страви' },
-                { id: 'ingredient', label: 'Інгредієнти' },
-                { id: 'product', label: 'Продукти' },
-              ].map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => setCatalogFilter(f.id as 'all' | 'dish' | 'ingredient' | 'product')}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all ${
-                    catalogFilter === f.id
-                      ? 'bg-teal-600 text-white'
-                      : darkMode
-                        ? 'bg-slate-800 text-slate-400 hover:text-white'
-                        : 'bg-slate-100 text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {f.label}
-                </button>
-              ))}
-            </div>
-            <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
+            ))}
+          </div>
+          <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
               {filteredProducts.length === 0 ? (
                 <p className="text-center py-4 text-xs text-slate-400">
                   {catalogFilter === 'ingredient'
@@ -871,12 +880,11 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
                 ))
               )}
             </div>
-          </div>
         </div>
 
-        {/* RIGHT: Photo Food Recognition + Instant Offline Dish Matcher */}
+        {/* Card 3: Photo Food Recognition */}
         <div
-          className={`p-6 rounded-3xl border shadow-xl space-y-5 ${
+          className={`lg:col-span-2 p-6 rounded-3xl border shadow-xl space-y-5 ${
             darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
           }`}
         >
@@ -902,7 +910,7 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
               className="p-4 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:opacity-95 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/25"
             >
               <Camera className="w-5 h-5" />
-              <span>Live-камера</span>
+              <span>Камера</span>
             </button>
 
             <label
@@ -923,17 +931,6 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
               />
             </label>
           </div>
-
-          <label
-            className={`border border-dashed rounded-2xl p-4 flex items-center justify-center gap-3 cursor-pointer transition-all ${
-              darkMode
-                ? 'border-slate-700 hover:border-emerald-500 bg-slate-800/30'
-                : 'border-slate-300 hover:border-emerald-500 bg-slate-50'
-            }`}
-          >
-            <span className="text-xs font-semibold text-slate-300">📁 Або обрати існуюче фото з галереї / файлу</span>
-            <input type="file" accept="image/*" onChange={handleImageUpload('food')} className="hidden" />
-          </label>
 
           {scanningImage && (
             <div className="relative rounded-2xl overflow-hidden aspect-video border border-slate-700">

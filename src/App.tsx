@@ -6,7 +6,8 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bot,
-  Camera,
+  ChefHat,
+  Heart,
   Info,
   Menu,
   Moon,
@@ -50,7 +51,7 @@ const AddMealModal = lazy(() => import('./components/AddMealModal'));
 
 const NAV_TABS: { id: TabId; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'diary', label: 'Щоденник', icon: Utensils },
-  { id: 'scanner', label: 'Камера', icon: Camera },
+  { id: 'scanner', label: 'Кухня', icon: ChefHat },
   { id: 'weight', label: 'Прогрес', icon: TrendingUp },
   { id: 'coach', label: 'ШІ Дієтолог', icon: Bot },
 ];
@@ -770,6 +771,38 @@ export default function App() {
                     <span>Тема</span>
                   </button>
 
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHealthSynced((prev) => {
+                        const next = !prev;
+                        showToast(
+                          next ? "🚀 Інтеграцію з Apple Health / Google Fit увімкнено!" : '🔌 Синхронізацію вимкнено'
+                        );
+                        return next;
+                      });
+                      setMenuOpen(false);
+                    }}
+                    className={`w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-colors ${
+                      darkMode ? 'hover:bg-slate-800 text-slate-200' : 'hover:bg-slate-100 text-slate-800'
+                    }`}
+                  >
+                    <span className="flex items-center gap-3 min-w-0">
+                      <Heart
+                        className={`w-4 h-4 flex-shrink-0 ${
+                          healthSynced ? 'text-rose-500 fill-rose-500' : 'text-rose-400'
+                        }`}
+                      />
+                      <span className="truncate">Apple &amp; Google</span>
+                    </span>
+                    <span
+                      className={`w-2 h-2 rounded-full flex-shrink-0 ${
+                        healthSynced ? 'bg-emerald-400' : 'bg-slate-500/50'
+                      }`}
+                      title={healthSynced ? 'Підключено' : 'Не підключено'}
+                    />
+                  </button>
+
                   <div className={`my-1 border-t ${darkMode ? 'border-slate-800' : 'border-slate-200'}`} />
 
                   <button
@@ -919,15 +952,6 @@ export default function App() {
               onCreateProfile={handleCreateProfile}
               onSaveProfile={handleSaveProfile}
               onDeleteProfile={handleDeleteProfile}
-              onToggleHealthSync={() => {
-                setHealthSynced((prev) => {
-                  const next = !prev;
-                  showToast(
-                    next ? "🚀 Інтеграцію з трекерами здоров'я ввімкнено!" : '🔌 Синхронізацію вимкнено'
-                  );
-                  return next;
-                });
-              }}
               onSetAddActiveToGoal={setAddActiveToGoal}
               onSetSyncedSteps={setSyncedSteps}
               onSetSyncedActiveCalories={setSyncedActiveCalories}

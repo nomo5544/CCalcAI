@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Calendar,
   Download,
   Plus,
@@ -34,7 +35,6 @@ interface UserTabProps {
   onCreateProfile: (form: FormData) => void;
   onSaveProfile: (form: FormData) => void;
   onDeleteProfile: (id: string) => void;
-  onToggleHealthSync: () => void;
   onSetAddActiveToGoal: (val: boolean) => void;
   onSetSyncedSteps: (val: number) => void;
   onSetSyncedActiveCalories: (val: number) => void;
@@ -60,7 +60,6 @@ const UserTab: React.FC<UserTabProps> = ({
   onCreateProfile,
   onSaveProfile,
   onDeleteProfile,
-  onToggleHealthSync,
   onSetAddActiveToGoal,
   onSetSyncedSteps,
   onSetSyncedActiveCalories,
@@ -71,6 +70,7 @@ const UserTab: React.FC<UserTabProps> = ({
   onShowToast,
 }) => {
   const [showNewProfileForm, setShowNewProfileForm] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [isGeneratingPlan, setIsGeneratingPlan] = useState(false);
   const [plannerGoal, setPlannerGoal] = useState('Схуднення та рельєф');
   const [plannerDiet, setPlannerDiet] = useState('Збалансована');
@@ -116,21 +116,11 @@ const UserTab: React.FC<UserTabProps> = ({
 
   return (
     <div className="space-y-8 animate-fadeIn max-w-5xl mx-auto">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div>
-          <h2 className="text-3xl font-extrabold tracking-tight">Кабінет користувача</h2>
-          <p className="text-slate-400 text-sm mt-1">
-            Керуйте профілями, параметрами ваги, інтеграцією зі здоров&apos;ям та планом раціону.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => setShowNewProfileForm(!showNewProfileForm)}
-          className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm shadow-lg shadow-emerald-600/25"
-        >
-          <UserPlus className="w-4 h-4" />
-          <span>{showNewProfileForm ? 'Сховати форму' : 'Новий профіль'}</span>
-        </button>
+      <div>
+        <h2 className="text-3xl font-extrabold tracking-tight">Кабінет користувача</h2>
+        <p className="text-slate-400 text-sm mt-1">
+          Керуйте профілями, параметрами ваги та планом раціону.
+        </p>
       </div>
 
       {/* 1. Saved Profiles Switcher */}
@@ -177,19 +167,6 @@ const UserTab: React.FC<UserTabProps> = ({
                       </p>
                     </div>
                   </div>
-                  {profiles.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onDeleteProfile(p.id);
-                      }}
-                      className="p-1.5 text-slate-500 hover:text-rose-400 transition-colors"
-                      title="Видалити профіль"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  )}
                 </div>
 
                 <div className="grid grid-cols-3 gap-1.5 text-[11px] font-semibold text-center">
@@ -214,6 +191,23 @@ const UserTab: React.FC<UserTabProps> = ({
               </div>
             );
           })}
+        </div>
+
+        <div className="flex justify-center pt-1">
+          <button
+            type="button"
+            onClick={() => setShowNewProfileForm(!showNewProfileForm)}
+            className={`flex items-center gap-2 px-5 py-2.5 rounded-xl border text-sm font-bold transition-all ${
+              showNewProfileForm
+                ? 'bg-emerald-600 border-emerald-500 text-white'
+                : darkMode
+                  ? 'bg-slate-800 border-slate-700 text-emerald-400 hover:bg-slate-700'
+                  : 'bg-emerald-50 border-emerald-300 text-emerald-700 hover:bg-emerald-100'
+            }`}
+          >
+            <UserPlus className="w-4 h-4" />
+            <span>{showNewProfileForm ? 'Сховати форму' : 'Створити новий профіль'}</span>
+          </button>
         </div>
 
         {showNewProfileForm && (
@@ -544,48 +538,50 @@ const UserTab: React.FC<UserTabProps> = ({
             </div>
           </div>
 
-          <div className="flex justify-end">
+          <div className="flex items-center justify-between gap-3 pt-1">
+            <button
+              type="button"
+              disabled={profiles.length <= 1}
+              onClick={() => setConfirmDeleteOpen(true)}
+              title={profiles.length <= 1 ? 'Має залишатися хоча б один профіль' : 'Видалити активний профіль'}
+              className={`px-4 py-2.5 rounded-xl border font-bold text-sm flex items-center gap-2 transition-all disabled:opacity-40 disabled:cursor-not-allowed ${
+                darkMode
+                  ? 'border-rose-500/40 text-rose-400 hover:bg-rose-500/15'
+                  : 'border-rose-300 text-rose-600 hover:bg-rose-50'
+              }`}
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>Видалити</span>
+            </button>
+
             <button
               type="submit"
               className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm shadow-lg"
             >
-              Зберегти та перерахувати норму
+              Зберегти
             </button>
           </div>
         </form>
       </div>
 
-      {/* 3. Health Apps Sync */}
+      {/* 3. Health Sync Metrics (toggled from main menu) & Export */}
       <div
-        className={`p-6 rounded-3xl border shadow-xl space-y-6 ${
+        className={`p-6 rounded-3xl border shadow-xl space-y-5 ${
           darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
         }`}
       >
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-rose-500/20 text-rose-500 flex items-center justify-center font-bold text-xl">
-              ❤️
-            </div>
-            <div>
-              <h3 className="font-extrabold text-lg">Підключення здоров&apos;я (Apple Health &amp; Google Fit)</h3>
-              <p className="text-xs text-slate-400 mt-0.5">
-                Статус: {healthSynced ? 'Активна синхронізація' : 'Не підключено'}
-              </p>
-            </div>
-          </div>
-
-          <button
-            onClick={onToggleHealthSync}
-            className={`px-5 py-2.5 rounded-2xl font-bold text-sm transition-all shadow-lg ${
-              healthSynced ? 'bg-rose-600 hover:bg-rose-500 text-white' : 'bg-emerald-600 hover:bg-emerald-500 text-white'
-            }`}
-          >
-            {healthSynced ? 'Відключити' : 'Підключити'}
-          </button>
-        </div>
-
         {healthSynced && (
-          <div className="space-y-4 pt-4 border-t border-slate-800">
+          <div className="space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-rose-500/20 text-rose-500 flex items-center justify-center font-bold text-lg">
+                ❤️
+              </div>
+              <div>
+                <h3 className="font-bold text-base">Apple Health &amp; Google Fit</h3>
+                <p className="text-xs text-emerald-400">Активна синхронізація</p>
+              </div>
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div
                 className={`p-4 rounded-2xl border ${
@@ -635,7 +631,7 @@ const UserTab: React.FC<UserTabProps> = ({
           </div>
         )}
 
-        <div className="pt-4 border-t border-slate-800 flex flex-wrap items-center justify-between gap-4">
+        <div className={`flex flex-wrap items-center justify-between gap-4 ${healthSynced ? 'pt-4 border-t border-slate-800' : ''}`}>
           <p className="text-xs text-slate-400">
             Експортуйте історію харчування та ваги для резервної копії або передачі у додатки здоров&apos;я.
           </p>
@@ -837,6 +833,55 @@ const UserTab: React.FC<UserTabProps> = ({
           </div>
         )}
       </div>
+
+      {confirmDeleteOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4"
+          onClick={() => setConfirmDeleteOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`animate-scaleIn w-full max-w-sm p-6 rounded-3xl border shadow-2xl space-y-4 ${
+              darkMode ? 'bg-slate-900 border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900'
+            }`}
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-rose-500/15 text-rose-400 flex items-center justify-center flex-shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <h4 className="font-bold text-base">Видалити профіль «{profile.name}»?</h4>
+                <p className="text-xs text-slate-400 mt-1 leading-relaxed">
+                  Цю дію не можна скасувати. Усі налаштування та цілі цього профілю буде видалено.
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteOpen(false)}
+                className={`px-4 py-2 rounded-xl border text-xs font-semibold ${
+                  darkMode
+                    ? 'border-slate-700 text-slate-300 hover:bg-slate-800'
+                    : 'border-slate-300 text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                Скасувати
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onDeleteProfile(profile.id);
+                  setConfirmDeleteOpen(false);
+                }}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold shadow-lg shadow-rose-600/25"
+              >
+                Так, видалити
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
