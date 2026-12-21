@@ -199,28 +199,17 @@ export const DiaryTab: React.FC<DiaryTabProps> = ({
           </div>
         </div>
 
-        <div className="mt-6 pt-5 border-t border-slate-800/60 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex flex-wrap items-center gap-3">
-            <Droplet className="w-5 h-5 text-sky-400 fill-sky-400" />
-            <span className="font-bold text-sm">Вода:</span>
-            <span className="text-sm font-semibold text-sky-400 tabular-nums">
-              {waterIntake} / {waterGoal} мл
-            </span>
-            <div className="flex flex-wrap items-center gap-2 ml-1">
+        <div className="mt-6 pt-5 border-t border-slate-800/60 flex flex-col sm:flex-row sm:flex-wrap items-center justify-between gap-3">
+          <div className="w-full sm:w-auto flex flex-col sm:flex-row sm:flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2">
+              <Droplet className="w-5 h-5 text-sky-400 fill-sky-400" />
+              <span className="font-bold text-sm">Вода:</span>
+              <span className="text-sm font-semibold text-sky-400 tabular-nums">
+                {waterIntake} / {waterGoal} мл
+              </span>
+            </div>
+            <div className="w-full sm:w-auto flex items-center justify-center sm:justify-start sm:ml-1">
               <WaterHoldButton darkMode={darkMode} onAddWater={onUpdateWater} />
-              <button
-                type="button"
-                onClick={() => onUpdateWater(-50)}
-                className={`w-12 h-9 rounded-xl font-bold text-2xl leading-none flex items-center justify-center transition-colors flex-shrink-0 ${
-                  darkMode
-                    ? 'bg-slate-800 hover:bg-slate-700 text-white'
-                    : 'bg-slate-100 hover:bg-slate-200 text-slate-800'
-                }`}
-                title="Зменшити на 50 мл"
-                aria-label="Зменшити воду на 50 мл"
-              >
-                <span className="-mt-0.5">−</span>
-              </button>
             </div>
           </div>
         </div>

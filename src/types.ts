@@ -1,6 +1,6 @@
 import { ProductItem } from './data/products';
 
-export const APP_VERSION = '0.8.0-beta.24';
+export const APP_VERSION = '0.8.3-beta.27';
 
 export type TabId = 'diary' | 'scanner' | 'weight' | 'coach' | 'user';
 

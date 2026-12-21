@@ -40,13 +40,13 @@ import {
 } from './types';
 import { DiaryTab } from './components/DiaryTab';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
+import AboutModal from './components/AboutModal';
 
 const ScannerTab = lazy(() => import('./components/ScannerTab'));
 const WeightTab = lazy(() => import('./components/WeightTab'));
 const CoachTab = lazy(() => import('./components/CoachTab'));
 const UserTab = lazy(() => import('./components/UserTab'));
 const AddMealModal = lazy(() => import('./components/AddMealModal'));
-const AboutModal = lazy(() => import('./components/AboutModal'));
 
 const NAV_TABS: { id: TabId; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'diary', label: 'Щоденник', icon: Utensils },
@@ -958,14 +958,15 @@ export default function App() {
             />
           )}
 
-          {aboutOpen && (
-            <AboutModal
-              darkMode={darkMode}
-              onClose={() => setAboutOpen(false)}
-              onShowToast={showToast}
-            />
-          )}
         </Suspense>
+
+        {aboutOpen && (
+          <AboutModal
+            darkMode={darkMode}
+            onClose={() => setAboutOpen(false)}
+            onShowToast={showToast}
+          />
+        )}
       </main>
     </div>
   );
