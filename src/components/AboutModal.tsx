@@ -81,19 +81,19 @@ const AboutModal: React.FC<AboutModalProps> = ({ darkMode, onClose, onShowToast 
         )}
 
         <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-700/40">
-          <span className="text-xs font-semibold text-slate-400">Версія {APP_VERSION}</span>
+          <span className="text-xs font-semibold text-slate-400 leading-tight">Версія {APP_VERSION}</span>
           <button
             type="button"
             onClick={handleUpdate}
             disabled={isUpdating}
-            className={`py-2 px-4 rounded-xl bg-transparent border font-semibold text-sm flex items-center justify-center gap-2 disabled:opacity-60 transition-all ${
+            className={`shrink-0 whitespace-nowrap py-1.5 px-3 sm:py-2 sm:px-4 rounded-xl bg-transparent border font-semibold text-sm flex items-center justify-center gap-1.5 disabled:opacity-60 transition-all ${
               darkMode
                 ? 'border-emerald-500/50 text-emerald-400 hover:bg-emerald-500/10'
                 : 'border-emerald-600/50 text-emerald-700 hover:bg-emerald-50'
             }`}
           >
             <RefreshCw className={`w-4 h-4 ${isUpdating ? 'animate-spin' : ''}`} />
-            <span>{isUpdating ? 'Оновлення...' : 'Оновити програму'}</span>
+            <span>{isUpdating ? 'Оновлення...' : 'Оновити'}</span>
           </button>
         </div>
       </div>

@@ -100,7 +100,7 @@ export const WaterHoldButton: React.FC<WaterHoldButtonProps> = ({ darkMode, onAd
   );
 
   return (
-    <>
+    <div className="inline-flex items-center gap-2">
       <button
         type="button"
         onPointerDown={(e) => {
@@ -123,60 +123,64 @@ export const WaterHoldButton: React.FC<WaterHoldButtonProps> = ({ darkMode, onAd
           }
         }}
         onBlur={() => finishHold()}
-        className={`relative overflow-hidden select-none touch-none px-4 py-2 rounded-xl font-bold text-xs sm:text-sm text-white flex items-center gap-1.5 shadow-lg transition-transform cursor-pointer ${
+        className={`w-12 h-9 select-none touch-none rounded-xl font-bold text-2xl leading-none text-white flex items-center justify-center shadow-lg transition-transform cursor-pointer flex-shrink-0 ${
           isHolding
-            ? 'bg-sky-600 scale-95 ring-4 ring-sky-400/40 shadow-sky-500/40'
+            ? 'bg-sky-600 scale-95 ring-2 ring-sky-400/40 shadow-sky-500/35'
             : 'bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 shadow-sky-500/25'
         }`}
-        aria-label="Пити воду — утримуйте для додавання по 50 мл щосекунди"
+        aria-label="Додати воду — утримуйте для додавання по 50 мл щосекунди"
         title="Натисніть і утримуйте (+50 мл щосекунди)"
+      >
+        <span className="-mt-0.5">+</span>
+      </button>
+
+      {/* Sibling button-like indicator displaying the symbol, fill wave, and animated counter */}
+      <div
+        aria-live="polite"
+        className={`relative overflow-hidden h-9 min-w-[96px] px-3 rounded-xl border flex items-center justify-center gap-1.5 select-none transition-all ${
+          isHolding
+            ? darkMode
+              ? 'bg-sky-500/20 border-sky-400 ring-2 ring-sky-400/35 shadow-md shadow-sky-500/25'
+              : 'bg-sky-100 border-sky-400 ring-2 ring-sky-300/60 shadow-md shadow-sky-400/25'
+            : justCommitted
+              ? darkMode
+                ? 'bg-sky-500/25 border-sky-400/80 shadow-md shadow-sky-500/20'
+                : 'bg-sky-100 border-sky-400 shadow-sm'
+              : darkMode
+                ? 'bg-sky-500/10 border-sky-500/30'
+                : 'bg-sky-50 border-sky-200'
+        }`}
       >
         {isHolding && (
           <span
-            key={holdAmount}
-            className="animate-waterFill absolute inset-0 bg-cyan-300/35 pointer-events-none"
+            key={`fill-${holdAmount}`}
+            className="animate-waterFill absolute inset-0 bg-cyan-400/35 pointer-events-none"
           />
         )}
-        <Droplet className={`w-4 h-4 relative z-10 ${isHolding ? 'fill-white animate-pulse' : 'fill-white/80'}`} />
-        <span className="relative z-10">
-          {isHolding ? `+${holdAmount} мл` : 'Пити воду'}
-        </span>
-      </button>
-
-      {/* Large animated light-blue counter overlay (pointer-events-none so hold release is never blocked) */}
-      {showOverlay && (
-        <div
-          className="fixed inset-0 z-50 pointer-events-none flex items-center justify-center p-6"
-          aria-live="polite"
+        <Droplet
+          className={`w-4 h-4 relative z-10 flex-shrink-0 ${
+            isHolding
+              ? 'text-sky-400 fill-sky-400 animate-bounce'
+              : justCommitted
+                ? 'text-sky-400 fill-sky-400'
+                : darkMode
+                  ? 'text-sky-400/90 fill-sky-400/60'
+                  : 'text-sky-500 fill-sky-400/70'
+          }`}
+        />
+        <span
+          key={showOverlay ? `val-${holdAmount}` : 'idle'}
+          className={`relative z-10 tabular-nums whitespace-nowrap leading-none ${
+            isHolding || justCommitted
+              ? `animate-waterTick text-sm sm:text-base font-black ${
+                  darkMode ? 'text-sky-300' : 'text-sky-600'
+                }`
+              : `text-xs sm:text-sm font-bold ${darkMode ? 'text-sky-400/90' : 'text-sky-600'}`
+          }`}
         >
-          <div
-            className={`animate-scaleIn px-8 py-6 rounded-3xl border shadow-2xl backdrop-blur-md text-center min-w-[230px] ${
-              darkMode
-                ? 'bg-slate-900/85 border-sky-400/40 shadow-sky-500/20'
-                : 'bg-white/90 border-sky-300 shadow-sky-400/25'
-            }`}
-          >
-            <div className="flex items-center justify-center gap-1.5 text-sky-400 text-xs font-bold uppercase tracking-wider mb-1">
-              <Droplet className={`w-4 h-4 fill-sky-400 ${isHolding ? 'animate-bounce' : ''}`} />
-              <span>{justCommitted ? 'Додано!' : 'Додавання води'}</span>
-            </div>
-
-            <div
-              key={holdAmount}
-              className="animate-waterTick flex items-baseline justify-center gap-1.5 tabular-nums"
-            >
-              <span className="text-5xl sm:text-6xl font-black tracking-tight text-sky-400 drop-shadow-[0_0_18px_rgba(56,189,248,0.45)]">
-                +{holdAmount}
-              </span>
-              <span className="text-2xl font-extrabold text-sky-300">мл</span>
-            </div>
-
-            <p className={`text-xs mt-2 font-medium ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-              {isHolding ? '+50 мл щосекунди • відпустіть для збереження' : 'Збережено у щоденнику'}
-            </p>
-          </div>
-        </div>
-      )}
-    </>
+          {isHolding || justCommitted ? `+${holdAmount} мл` : '0 мл'}
+        </span>
+      </div>
+    </div>
   );
 };

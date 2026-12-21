@@ -211,7 +211,7 @@ export const DiaryTab: React.FC<DiaryTabProps> = ({
               <button
                 type="button"
                 onClick={() => onUpdateWater(-50)}
-                className={`w-8 h-8 rounded-xl font-bold text-sm flex items-center justify-center transition-colors ${
+                className={`w-12 h-9 rounded-xl font-bold text-2xl leading-none flex items-center justify-center transition-colors flex-shrink-0 ${
                   darkMode
                     ? 'bg-slate-800 hover:bg-slate-700 text-white'
                     : 'bg-slate-100 hover:bg-slate-200 text-slate-800'
@@ -219,7 +219,7 @@ export const DiaryTab: React.FC<DiaryTabProps> = ({
                 title="Зменшити на 50 мл"
                 aria-label="Зменшити воду на 50 мл"
               >
-                -
+                <span className="-mt-0.5">−</span>
               </button>
             </div>
           </div>
