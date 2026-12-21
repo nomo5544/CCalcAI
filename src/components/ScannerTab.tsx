@@ -2,12 +2,15 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Barcode,
   Camera,
+  ChefHat,
   Minus,
+  PackagePlus,
   Plus,
   RefreshCw,
   Search,
   Sparkles,
   Trash2,
+  UtensilsCrossed,
   X,
 } from 'lucide-react';
 import { PRODUCTS_DB, ProductItem } from '../data/products';
@@ -18,13 +21,17 @@ import {
   toFiniteNumber,
 } from '../types';
 import { decodeBarcodeFromDataUrl, decodeBarcodeFromVideo } from '../utils/barcodeDecoder';
+import DishBuilderModal from './DishBuilderModal';
 
 interface ScannerTabProps {
   darkMode: boolean;
   mealSections: MealSection[];
+  customProducts: ProductItem[];
   staticAiUnavailable: boolean;
   onPostAi: <T>(endpoint: string, payload: unknown) => Promise<T>;
   onAddMeal: (meal: Omit<MealItem, 'id' | 'date' | 'time'>) => void;
+  onSaveCustomProduct: (item: ProductItem) => void;
+  onDeleteCustomProduct: (barcode: string) => void;
   onOpenManualMeal: () => void;
   onShowToast: (msg: string) => void;
 }
@@ -69,9 +76,12 @@ function resizeImageDataUrl(dataUrl: string, maxDim = 1280): Promise<string> {
 const ScannerTab: React.FC<ScannerTabProps> = ({
   darkMode,
   mealSections,
+  customProducts,
   staticAiUnavailable,
   onPostAi,
   onAddMeal,
+  onSaveCustomProduct,
+  onDeleteCustomProduct,
   onOpenManualMeal,
   onShowToast,
 }) => {
@@ -80,11 +90,13 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
   const [scanningImage, setScanningImage] = useState<string | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [aiAnalysisResult, setAiAnalysisResult] = useState<AiFoodResult | null>(null);
+  const [aiCustomName, setAiCustomName] = useState<string>('');
   const [aiAdjustedWeight, setAiAdjustedWeight] = useState<number>(200);
   const [aiMealCategory, setAiMealCategory] = useState<string>(defaultMealCategory);
   const [foodDescription, setFoodDescription] = useState('');
   const [photoMatchQuery, setPhotoMatchQuery] = useState('');
   const [showPhotoFallbackMatcher, setShowPhotoFallbackMatcher] = useState(false);
+  const [showDishBuilder, setShowDishBuilder] = useState(false);
 
   const [showLiveCamera, setShowLiveCamera] = useState(false);
   const [cameraMode, setCameraMode] = useState<'food' | 'barcode'>('food');
@@ -93,13 +105,37 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
   const cameraStreamRef = useRef<MediaStream | null>(null);
 
   const [barcodeQuery, setBarcodeQuery] = useState('');
-  const [catalogFilter, setCatalogFilter] = useState<'all' | 'dish' | 'product'>('all');
+  const [catalogFilter, setCatalogFilter] = useState<'all' | 'dish' | 'ingredient' | 'product'>('all');
   const [isSearchingBarcode, setIsSearchingBarcode] = useState(false);
   const [scannedProduct, setScannedProduct] = useState<ProductItem | null>(null);
+  const [scannedCustomName, setScannedCustomName] = useState<string>('');
   const [scannedWeight, setScannedWeight] = useState<number>(100);
   const [scannedCategory, setScannedCategory] = useState<string>(defaultSnackCategory);
   const barcodeInputRef = useRef<HTMLInputElement | null>(null);
   const scannedCardRef = useRef<HTMLDivElement | null>(null);
+
+  const allProducts = useMemo(() => {
+    const seen = new Set<string>();
+    const merged: ProductItem[] = [];
+    for (const item of [...customProducts, ...PRODUCTS_DB]) {
+      if (seen.has(item.barcode)) continue;
+      seen.add(item.barcode);
+      merged.push(item);
+    }
+    return merged;
+  }, [customProducts]);
+
+  useEffect(() => {
+    if (scannedProduct) {
+      setScannedCustomName(scannedProduct.name);
+    }
+  }, [scannedProduct]);
+
+  useEffect(() => {
+    if (aiAnalysisResult) {
+      setAiCustomName(aiAnalysisResult.name || '');
+    }
+  }, [aiAnalysisResult]);
 
   useEffect(() => {
     if (mealSections.length > 0 && !mealSections.some((s) => s.id === aiMealCategory)) {
@@ -174,7 +210,7 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
       if (!clean) return;
 
       const lower = clean.toLowerCase();
-      const localMatch = PRODUCTS_DB.find(
+      const localMatch = allProducts.find(
         (p) =>
           p.barcode === clean ||
           p.name.toLowerCase().includes(lower) ||
@@ -225,7 +261,7 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
 
       onShowToast('⚠️ Продукт не знайдено в базі. Спробуйте іншу назву або введіть штрих-код.');
     },
-    [onShowToast]
+    [allProducts, onShowToast]
   );
 
   // Universal live barcode detection loop (native BarcodeDetector + ZXing fallback)
@@ -351,7 +387,7 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
   const filteredProducts = useMemo(() => {
     const trimmed = barcodeQuery.trim();
     const q = trimmed.toLowerCase();
-    return PRODUCTS_DB.filter((p) => {
+    return allProducts.filter((p) => {
       if (catalogFilter !== 'all' && (p.kind || 'product') !== catalogFilter) return false;
       if (!q) return true;
       return (
@@ -359,13 +395,13 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
         p.barcode.includes(trimmed) ||
         (p.brand && p.brand.toLowerCase().includes(q))
       );
-    }).slice(0, trimmed ? 25 : 10);
-  }, [barcodeQuery, catalogFilter]);
+    }).slice(0, trimmed ? 30 : 15);
+  }, [allProducts, barcodeQuery, catalogFilter]);
 
   const photoMatchedProducts = useMemo(() => {
     const q = photoMatchQuery.trim().toLowerCase();
-    const list = PRODUCTS_DB.filter((p) => {
-      if (!q) return p.kind === 'dish';
+    const list = allProducts.filter((p) => {
+      if (!q) return p.kind === 'dish' || p.kind === 'ingredient';
       return (
         p.name.toLowerCase().includes(q) ||
         p.barcode.includes(q) ||
@@ -373,7 +409,7 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
       );
     });
     return list.slice(0, 8);
-  }, [photoMatchQuery]);
+  }, [allProducts, photoMatchQuery]);
 
   const adjustedAi = useMemo(() => {
     if (!aiAnalysisResult) return { calories: 0, protein: 0, fat: 0, carbs: 0 };
@@ -401,7 +437,7 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
   const addAiResultToDiary = () => {
     if (!aiAnalysisResult) return;
     const weight = Math.max(1, aiAdjustedWeight);
-    const name = aiAnalysisResult.name || 'Страва з фото';
+    const name = aiCustomName.trim() || aiAnalysisResult.name || 'Страва з фото';
     onAddMeal({
       category: aiMealCategory,
       name,
@@ -416,23 +452,69 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
     setScanningImage(null);
   };
 
+  const saveAiResultAs = (kind: 'dish' | 'ingredient') => {
+    if (!aiAnalysisResult) return;
+    const baseWeight = Math.max(1, aiAnalysisResult.weightGrams || 100);
+    const per100Factor = 100 / baseWeight;
+    const name = aiCustomName.trim() || aiAnalysisResult.name || (kind === 'dish' ? 'Страва з фото' : 'Інгредієнт з фото');
+    const savedWeight = Math.max(1, Math.round(aiAdjustedWeight));
+    onSaveCustomProduct({
+      barcode: `custom-${kind}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name,
+      brand: kind === 'dish' ? 'Власна страва' : 'Власний інгредієнт',
+      kind,
+      caloriesPer100g: Math.round((aiAnalysisResult.calories || 0) * per100Factor * 10) / 10,
+      proteinPer100g: Math.round((aiAnalysisResult.protein || 0) * per100Factor * 10) / 10,
+      fatPer100g: Math.round((aiAnalysisResult.fat || 0) * per100Factor * 10) / 10,
+      carbsPer100g: Math.round((aiAnalysisResult.carbs || 0) * per100Factor * 10) / 10,
+      defaultWeight: savedWeight,
+      isCustom: true,
+    });
+  };
+
   const addScannedToDiary = () => {
     if (!scannedProduct) return;
     const weight = Math.max(1, scannedWeight);
+    const displayName = scannedCustomName.trim() || scannedProduct.name;
     onAddMeal({
       category: scannedCategory,
-      name: scannedProduct.brand ? `${scannedProduct.name} (${scannedProduct.brand})` : scannedProduct.name,
+      name:
+        scannedCustomName.trim() && scannedCustomName.trim() !== scannedProduct.name
+          ? displayName
+          : scannedProduct.brand && !scannedProduct.isCustom && scannedProduct.kind !== 'dish'
+            ? `${displayName} (${scannedProduct.brand})`
+            : displayName,
       weight,
       calories: adjustedScanned.calories,
       protein: adjustedScanned.protein,
       fat: adjustedScanned.fat,
       carbs: adjustedScanned.carbs,
     });
-    onShowToast(`✅ "${scannedProduct.name}" (${weight}г) додано!`);
+    onShowToast(`✅ "${displayName}" (${weight}г) додано!`);
     setScannedProduct(null);
     setBarcodeQuery('');
     setScanningImage(null);
     setShowPhotoFallbackMatcher(false);
+  };
+
+  const saveScannedAs = (kind: 'dish' | 'ingredient') => {
+    if (!scannedProduct) return;
+    const name = scannedCustomName.trim() || scannedProduct.name;
+    const savedWeight = Math.max(1, Math.round(scannedWeight));
+    const isModifiedName = name !== scannedProduct.name;
+    const targetBarcode =
+      scannedProduct.isCustom || (!isModifiedName && scannedProduct.barcode && /^\d{8,14}$/.test(scannedProduct.barcode))
+        ? scannedProduct.barcode
+        : `custom-${kind}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    onSaveCustomProduct({
+      ...scannedProduct,
+      barcode: targetBarcode,
+      name,
+      brand: kind === 'dish' ? 'Власна страва' : scannedProduct.brand || 'Власний інгредієнт',
+      kind,
+      defaultWeight: savedWeight,
+      isCustom: true,
+    });
   };
 
   return (
@@ -458,7 +540,7 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
               </div>
               <div>
                 <h3 className="font-bold text-lg">Штрих-код і база страв</h3>
-                <p className="text-xs text-slate-400">Готові страви + OpenFoodFacts (без ШІ)</p>
+                <p className="text-xs text-slate-400">Штрих-коди, власні страви та інгредієнти</p>
               </div>
             </div>
 
@@ -526,20 +608,45 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
               }`}
             >
               <div className="flex justify-between items-start gap-3">
-                <div>
-                  <span className="text-xs font-bold text-teal-400">
-                    {scannedProduct.kind === 'dish' || scannedProduct.barcode.startsWith('dish-')
-                      ? 'Готова страва (офлайн база)'
-                      : `Штрих-код: ${scannedProduct.barcode}`}
+                <div className="flex-1 min-w-0">
+                  <span className="text-xs font-bold text-teal-400 block">
+                    {scannedProduct.kind === 'ingredient'
+                      ? 'Інгредієнт'
+                      : scannedProduct.kind === 'dish' || scannedProduct.barcode.startsWith('dish-')
+                        ? scannedProduct.isCustom
+                          ? 'Власна готова страва'
+                          : 'Готова страва (офлайн база)'
+                        : `Штрих-код: ${scannedProduct.barcode}`}
                   </span>
-                  <h4 className="font-bold text-lg mt-0.5">{scannedProduct.name}</h4>
-                  {scannedProduct.brand && <span className="text-xs text-slate-400">{scannedProduct.brand}</span>}
+                  {scannedProduct.brand && (
+                    <span className="text-[11px] text-slate-400 block mt-0.5">{scannedProduct.brand}</span>
+                  )}
                 </div>
                 <div className="text-right flex-shrink-0">
                   <span className="font-black text-teal-400 text-2xl">{adjustedScanned.calories}</span>
                   <span className="text-xs text-slate-400 block">ккал</span>
                 </div>
               </div>
+
+              <div>
+                <label className="text-xs font-bold text-slate-400 mb-1 block">Власна назва:</label>
+                <input
+                  type="text"
+                  value={scannedCustomName}
+                  onChange={(e) => setScannedCustomName(e.target.value)}
+                  placeholder="Введіть назву продукту або страви"
+                  className={`w-full px-3.5 py-2 rounded-xl border text-sm font-semibold ${
+                    darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'
+                  }`}
+                />
+              </div>
+
+              {scannedProduct.ingredients && scannedProduct.ingredients.length > 0 && (
+                <div className="text-[11px] text-slate-400 bg-slate-800/40 rounded-xl px-3 py-2">
+                  <span className="font-semibold text-slate-300">Склад: </span>
+                  {scannedProduct.ingredients.map((i) => `${i.name} (${i.weight} г)`).join(', ')}
+                </div>
+              )}
 
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
@@ -634,63 +741,135 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
                   Додати {scannedWeight} г в щоденник
                 </button>
               </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => saveScannedAs('dish')}
+                  className={`py-2 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
+                    darkMode
+                      ? 'bg-slate-800 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/15'
+                      : 'bg-white border-emerald-400 text-emerald-700 hover:bg-emerald-50'
+                  }`}
+                >
+                  <UtensilsCrossed className="w-3.5 h-3.5" />
+                  <span>Як готову страву</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => saveScannedAs('ingredient')}
+                  className={`py-2 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
+                    darkMode
+                      ? 'bg-slate-800 border-amber-500/40 text-amber-300 hover:bg-amber-500/15'
+                      : 'bg-white border-amber-400 text-amber-700 hover:bg-amber-50'
+                  }`}
+                >
+                  <PackagePlus className="w-3.5 h-3.5" />
+                  <span>Як інгредієнт</span>
+                </button>
+              </div>
             </div>
           )}
 
           <div className="space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-semibold text-slate-400">
-                {barcodeQuery.trim() ? 'Знайдено в базі:' : 'Оберіть готову страву або продукт:'}
+                {barcodeQuery.trim() ? 'Знайдено в базі:' : 'База страв, інгредієнтів і продуктів:'}
               </span>
-              <div className="flex gap-1">
-                {[
-                  { id: 'all', label: 'Усі' },
-                  { id: 'dish', label: 'Страви' },
-                  { id: 'product', label: 'Продукти' },
-                ].map((f) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    onClick={() => setCatalogFilter(f.id as 'all' | 'dish' | 'product')}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all ${
-                      catalogFilter === f.id
-                        ? 'bg-teal-600 text-white'
-                        : darkMode
-                          ? 'bg-slate-800 text-slate-400 hover:text-white'
-                          : 'bg-slate-100 text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {f.label}
-                  </button>
-                ))}
-              </div>
+              <button
+                type="button"
+                onClick={() => setShowDishBuilder(true)}
+                className={`px-2.5 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-all ${
+                  darkMode
+                    ? 'bg-amber-500/15 border-amber-500/40 text-amber-300 hover:bg-amber-500/25'
+                    : 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100'
+                }`}
+              >
+                <ChefHat className="w-3.5 h-3.5" />
+                <span>Скласти страву</span>
+              </button>
             </div>
-            <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
-              {filteredProducts.map((prod) => (
+            <div className="flex flex-wrap gap-1">
+              {[
+                { id: 'all', label: 'Усі' },
+                { id: 'dish', label: 'Страви' },
+                { id: 'ingredient', label: 'Інгредієнти' },
+                { id: 'product', label: 'Продукти' },
+              ].map((f) => (
                 <button
-                  key={prod.barcode}
-                  onClick={() => {
-                    setBarcodeQuery(prod.kind === 'dish' ? prod.name : prod.barcode);
-                    setScannedProduct(prod);
-                    setScannedWeight(prod.defaultWeight);
-                  }}
-                  className={`w-full p-2.5 rounded-xl border text-left flex justify-between items-center text-xs transition-all ${
-                    darkMode
-                      ? 'bg-slate-800/50 border-slate-700 hover:border-teal-500'
-                      : 'bg-slate-50 border-slate-200 hover:border-teal-500'
+                  key={f.id}
+                  type="button"
+                  onClick={() => setCatalogFilter(f.id as 'all' | 'dish' | 'ingredient' | 'product')}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all ${
+                    catalogFilter === f.id
+                      ? 'bg-teal-600 text-white'
+                      : darkMode
+                        ? 'bg-slate-800 text-slate-400 hover:text-white'
+                        : 'bg-slate-100 text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  <div>
-                    <span className="font-semibold block">{prod.name}</span>
-                    <span className="text-[11px] text-slate-400">
-                      {prod.kind === 'dish' ? 'Готова страва' : prod.barcode} • {prod.brand}
-                    </span>
-                  </div>
-                  <span className="text-teal-400 font-bold whitespace-nowrap ml-2">
-                    {prod.caloriesPer100g} ккал / 100г
-                  </span>
+                  {f.label}
                 </button>
               ))}
+            </div>
+            <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
+              {filteredProducts.length === 0 ? (
+                <p className="text-center py-4 text-xs text-slate-400">
+                  {catalogFilter === 'ingredient'
+                    ? 'Ще немає збережених інгредієнтів. Відскануйте продукт і натисніть «Як інгредієнт».'
+                    : 'Нічого не знайдено.'}
+                </p>
+              ) : (
+                filteredProducts.map((prod) => (
+                  <div
+                    key={prod.barcode}
+                    className={`w-full p-2.5 rounded-xl border flex justify-between items-center gap-2 text-xs transition-all ${
+                      darkMode
+                        ? 'bg-slate-800/50 border-slate-700 hover:border-teal-500'
+                        : 'bg-slate-50 border-slate-200 hover:border-teal-500'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBarcodeQuery(prod.kind === 'dish' || prod.kind === 'ingredient' ? prod.name : prod.barcode);
+                        setScannedProduct(prod);
+                        setScannedWeight(prod.defaultWeight);
+                        scannedCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                      }}
+                      className="flex-1 min-w-0 text-left"
+                    >
+                      <span className="font-semibold block truncate">{prod.name}</span>
+                      <span className="text-[11px] text-slate-400">
+                        {prod.kind === 'ingredient'
+                          ? 'Інгредієнт'
+                          : prod.isCustom
+                            ? 'Власна страва'
+                            : prod.kind === 'dish'
+                              ? 'Готова страва'
+                              : prod.barcode}{' '}
+                        {prod.brand ? `• ${prod.brand}` : ''}
+                      </span>
+                    </button>
+                    <div className="flex items-center gap-1.5 flex-shrink-0">
+                      <span className="text-teal-400 font-bold whitespace-nowrap">
+                        {prod.caloriesPer100g} ккал/100г
+                      </span>
+                      {prod.isCustom && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteCustomProduct(prod.barcode)}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/15 transition-colors"
+                          aria-label={`Видалити ${prod.name}`}
+                          title="Видалити зі збережених"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
           </div>
         </div>
@@ -894,16 +1073,28 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
               }`}
             >
               <div className="flex justify-between items-start gap-3">
-                <div>
+                <div className="flex-1 min-w-0">
                   <span className="text-xs font-bold text-emerald-400 flex items-center gap-1">
-                    <Sparkles className="w-3.5 h-3.5" /> Розпізнано
+                    <Sparkles className="w-3.5 h-3.5" /> Розпізнано камерою
                   </span>
-                  <h4 className="font-bold text-lg mt-0.5">{aiAnalysisResult.name}</h4>
                 </div>
-                <div className="text-right">
+                <div className="text-right flex-shrink-0">
                   <span className="font-black text-emerald-400 text-2xl">{adjustedAi.calories}</span>
                   <span className="text-xs text-slate-400 block">ккал</span>
                 </div>
+              </div>
+
+              <div>
+                <label className="text-xs font-bold text-slate-400 mb-1 block">Власна назва:</label>
+                <input
+                  type="text"
+                  value={aiCustomName}
+                  onChange={(e) => setAiCustomName(e.target.value)}
+                  placeholder="Введіть назву продукту або страви"
+                  className={`w-full px-3.5 py-2 rounded-xl border text-sm font-semibold ${
+                    darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'
+                  }`}
+                />
               </div>
 
               <div className="space-y-2">
@@ -989,6 +1180,33 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
                   Додати {aiAdjustedWeight} г в щоденник
                 </button>
               </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => saveAiResultAs('dish')}
+                  className={`py-2 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
+                    darkMode
+                      ? 'bg-slate-800 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/15'
+                      : 'bg-white border-emerald-400 text-emerald-700 hover:bg-emerald-50'
+                  }`}
+                >
+                  <UtensilsCrossed className="w-3.5 h-3.5" />
+                  <span>Як готову страву</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => saveAiResultAs('ingredient')}
+                  className={`py-2 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
+                    darkMode
+                      ? 'bg-slate-800 border-amber-500/40 text-amber-300 hover:bg-amber-500/15'
+                      : 'bg-white border-amber-400 text-amber-700 hover:bg-amber-50'
+                  }`}
+                >
+                  <PackagePlus className="w-3.5 h-3.5" />
+                  <span>Як інгредієнт</span>
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -1033,6 +1251,20 @@ const ScannerTab: React.FC<ScannerTabProps> = ({
             </button>
           </div>
         </div>
+      )}
+
+      {showDishBuilder && (
+        <DishBuilderModal
+          darkMode={darkMode}
+          allProducts={allProducts}
+          mealSections={mealSections}
+          onClose={() => setShowDishBuilder(false)}
+          onSaveDish={(dish) => onSaveCustomProduct(dish)}
+          onSaveAndAddMeal={(dish, meal) => {
+            onSaveCustomProduct(dish);
+            onAddMeal(meal);
+          }}
+        />
       )}
     </div>
   );

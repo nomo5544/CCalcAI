@@ -6,6 +6,7 @@ import { MealItem, MealSection, toFiniteNumber } from '../types';
 interface AddMealModalProps {
   darkMode: boolean;
   mealSections: MealSection[];
+  customProducts?: ProductItem[];
   initialCategory: string;
   onClose: () => void;
   onOpenCamera: () => void;
@@ -15,6 +16,7 @@ interface AddMealModalProps {
 const AddMealModal: React.FC<AddMealModalProps> = ({
   darkMode,
   mealSections,
+  customProducts = [],
   initialCategory,
   onClose,
   onOpenCamera,
@@ -29,7 +31,7 @@ const AddMealModal: React.FC<AddMealModalProps> = ({
 
   // Ready-made catalog state
   const [searchQuery, setSearchQuery] = useState('');
-  const [catalogFilter, setCatalogFilter] = useState<'dish' | 'all' | 'product'>('dish');
+  const [catalogFilter, setCatalogFilter] = useState<'dish' | 'ingredient' | 'all' | 'product'>('dish');
   const [selectedProduct, setSelectedProduct] = useState<ProductItem | null>(null);
   const [selectedWeight, setSelectedWeight] = useState<string>('100');
 
@@ -41,9 +43,20 @@ const AddMealModal: React.FC<AddMealModalProps> = ({
   const [fat, setFat] = useState('10');
   const [carbs, setCarbs] = useState('35');
 
+  const allProducts = useMemo(() => {
+    const seen = new Set<string>();
+    const merged: ProductItem[] = [];
+    for (const item of [...customProducts, ...PRODUCTS_DB]) {
+      if (seen.has(item.barcode)) continue;
+      seen.add(item.barcode);
+      merged.push(item);
+    }
+    return merged;
+  }, [customProducts]);
+
   const filteredProducts = useMemo(() => {
     const trimmed = searchQuery.trim().toLowerCase();
-    return PRODUCTS_DB.filter((p) => {
+    return allProducts.filter((p) => {
       if (catalogFilter !== 'all' && (p.kind || 'product') !== catalogFilter) return false;
       if (!trimmed) return true;
       return (
@@ -52,7 +65,7 @@ const AddMealModal: React.FC<AddMealModalProps> = ({
         p.barcode.includes(trimmed)
       );
     });
-  }, [searchQuery, catalogFilter]);
+  }, [allProducts, searchQuery, catalogFilter]);
 
   const numericSelectedWeight = toFiniteNumber(selectedWeight, 0, 0);
   const adjustedMacros = useMemo(() => {
@@ -293,18 +306,19 @@ const AddMealModal: React.FC<AddMealModalProps> = ({
                   />
                 </div>
 
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-slate-400">Готові страви та продукти</span>
-                  <div className="flex gap-1">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-400">Збережені та готові позиції</span>
+                  <div className="flex flex-wrap gap-1">
                     {[
                       { id: 'dish', label: 'Страви' },
-                      { id: 'all', label: 'Усі' },
+                      { id: 'ingredient', label: 'Інгредієнти' },
                       { id: 'product', label: 'Продукти' },
+                      { id: 'all', label: 'Усі' },
                     ].map((f) => (
                       <button
                         key={f.id}
                         type="button"
-                        onClick={() => setCatalogFilter(f.id as 'dish' | 'all' | 'product')}
+                        onClick={() => setCatalogFilter(f.id as 'dish' | 'ingredient' | 'all' | 'product')}
                         className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all ${
                           catalogFilter === f.id
                             ? 'bg-emerald-600 text-white'
@@ -350,7 +364,14 @@ const AddMealModal: React.FC<AddMealModalProps> = ({
                         <div className="min-w-0">
                           <span className="font-semibold text-sm block truncate">{prod.name}</span>
                           <span className="text-[11px] text-slate-400">
-                            {prod.defaultWeight} г порція • Б:{prod.proteinPer100g} Ж:{prod.fatPer100g} В:{prod.carbsPer100g}
+                            {prod.kind === 'ingredient'
+                              ? 'Інгредієнт'
+                              : prod.isCustom
+                                ? 'Власна страва'
+                                : prod.kind === 'dish'
+                                  ? 'Готова страва'
+                                  : prod.brand || 'Продукт'}{' '}
+                            • {prod.defaultWeight} г • Б:{prod.proteinPer100g} Ж:{prod.fatPer100g} В:{prod.carbsPer100g}
                           </span>
                         </div>
                         <span className="font-bold text-emerald-400 whitespace-nowrap flex-shrink-0">

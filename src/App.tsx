@@ -17,7 +17,7 @@ import {
   Utensils,
   X,
 } from 'lucide-react';
-import { calculateDailyTargets, safeLoadJson } from './data/products';
+import { ProductItem, calculateDailyTargets, safeLoadJson } from './data/products';
 import {
   APP_VERSION,
   ChatMessage,
@@ -30,6 +30,7 @@ import {
   UserProfile,
   WeightEntry,
   getTodayISO,
+  sanitizeCustomProducts,
   sanitizeMealSections,
   sanitizeMeals,
   sanitizeProfile,
@@ -163,6 +164,11 @@ export default function App() {
     return Array.isArray(loaded) ? sanitizeMealSections(loaded) : DEFAULT_MEAL_SECTIONS;
   });
 
+  const [customProducts, setCustomProducts] = useState<ProductItem[]>(() => {
+    const loaded = safeLoadJson<unknown>('nutriai_custom_products', [], (v) => Array.isArray(v));
+    return sanitizeCustomProducts(loaded);
+  });
+
   const [meals, setMeals] = useState<MealItem[]>(() => {
     const fallbackMeals: MealItem[] = [
       {
@@ -288,6 +294,13 @@ export default function App() {
       localStorage.setItem('nutriai_meal_sections', JSON.stringify(mealSections));
     } catch {}
   }, [mealSections]);
+
+  useEffect(() => {
+    if (!mountedRef.current) return;
+    try {
+      localStorage.setItem('nutriai_custom_products', JSON.stringify(customProducts));
+    } catch {}
+  }, [customProducts]);
 
   useEffect(() => {
     if (!mountedRef.current) return;
@@ -488,6 +501,33 @@ export default function App() {
     (id: string) => {
       setMealSections((prev) => prev.filter((s) => s.id !== id));
       showToast('🗑️ Картку видалено');
+    },
+    [showToast]
+  );
+
+  const handleSaveCustomProduct = useCallback(
+    (item: ProductItem) => {
+      const normalized: ProductItem = { ...item, isCustom: true };
+      setCustomProducts((prev) => {
+        const exists = prev.some((p) => p.barcode === normalized.barcode);
+        if (exists) {
+          return prev.map((p) => (p.barcode === normalized.barcode ? normalized : p));
+        }
+        return [normalized, ...prev];
+      });
+      showToast(
+        normalized.kind === 'dish'
+          ? `✅ «${normalized.name}» збережено як готову страву`
+          : `✅ «${normalized.name}» збережено як інгредієнт`
+      );
+    },
+    [showToast]
+  );
+
+  const handleDeleteCustomProduct = useCallback(
+    (barcode: string) => {
+      setCustomProducts((prev) => prev.filter((p) => p.barcode !== barcode));
+      showToast('🗑️ Видалено зі збережених');
     },
     [showToast]
   );
@@ -817,12 +857,15 @@ export default function App() {
             <ScannerTab
               darkMode={darkMode}
               mealSections={mealSections}
+              customProducts={customProducts}
               staticAiUnavailable={staticAiUnavailable}
               onPostAi={postAiEndpoint}
               onAddMeal={(meal) => {
                 handleAddMeal(meal);
                 setActiveTab('diary');
               }}
+              onSaveCustomProduct={handleSaveCustomProduct}
+              onDeleteCustomProduct={handleDeleteCustomProduct}
               onOpenManualMeal={() => setAddModalCategory(mealSections[0]?.id || 'breakfast')}
               onShowToast={showToast}
             />
@@ -900,6 +943,7 @@ export default function App() {
             <AddMealModal
               darkMode={darkMode}
               mealSections={mealSections}
+              customProducts={customProducts}
               initialCategory={addModalCategory}
               onClose={() => setAddModalCategory(null)}
               onOpenCamera={() => {

@@ -1,4 +1,6 @@
-export const APP_VERSION = '0.7.4-beta.23';
+import { ProductItem } from './data/products';
+
+export const APP_VERSION = '0.8.0-beta.24';
 
 export type TabId = 'diary' | 'scanner' | 'weight' | 'coach' | 'user';
 
@@ -199,6 +201,55 @@ export function sanitizeWeightHistory(raw: unknown): WeightEntry[] {
       weight: Number(item.weight),
       bodyFat: Number.isFinite(Number(item.bodyFat)) ? Number(item.bodyFat) : undefined,
     }));
+}
+
+export function sanitizeCustomProducts(raw: unknown): ProductItem[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  return raw
+    .filter((item): item is Record<string, unknown> => typeof item === 'object' && item !== null)
+    .map((p, idx) => {
+      const barcode =
+        typeof p.barcode === 'string' && p.barcode.trim()
+          ? p.barcode.trim()
+          : `custom-${idx}-${Date.now()}`;
+      const kind: ProductItem['kind'] =
+        p.kind === 'dish' || p.kind === 'ingredient' || p.kind === 'product'
+          ? p.kind
+          : 'ingredient';
+      const ingredients = Array.isArray(p.ingredients)
+        ? p.ingredients
+            .filter(
+              (ing): ing is { name: string; weight: number } =>
+                typeof ing === 'object' &&
+                ing !== null &&
+                typeof (ing as { name?: unknown }).name === 'string' &&
+                Number.isFinite(Number((ing as { weight?: unknown }).weight))
+            )
+            .map((ing) => ({
+              name: ing.name.trim(),
+              weight: Math.max(1, Number(ing.weight)),
+            }))
+        : undefined;
+      return {
+        barcode,
+        name: typeof p.name === 'string' && p.name.trim() ? p.name.trim() : 'Власний продукт',
+        brand: typeof p.brand === 'string' && p.brand.trim() ? p.brand.trim() : undefined,
+        kind,
+        caloriesPer100g: Math.round(toFiniteNumber(p.caloriesPer100g, 0, 0) * 10) / 10,
+        proteinPer100g: Math.round(toFiniteNumber(p.proteinPer100g, 0, 0) * 10) / 10,
+        fatPer100g: Math.round(toFiniteNumber(p.fatPer100g, 0, 0) * 10) / 10,
+        carbsPer100g: Math.round(toFiniteNumber(p.carbsPer100g, 0, 0) * 10) / 10,
+        defaultWeight: Math.max(1, Math.round(toFiniteNumber(p.defaultWeight, 100, 1))),
+        isCustom: true,
+        ingredients: ingredients && ingredients.length > 0 ? ingredients : undefined,
+      };
+    })
+    .filter((item) => {
+      if (seen.has(item.barcode)) return false;
+      seen.add(item.barcode);
+      return true;
+    });
 }
 
 export function stripLeadingEmoji(title: string): string {

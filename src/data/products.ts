@@ -1,14 +1,21 @@
+export interface ProductIngredientRef {
+  name: string;
+  weight: number;
+}
+
 export interface ProductItem {
   barcode: string;
   name: string;
   brand?: string;
-  kind?: 'product' | 'dish';
+  kind?: 'product' | 'dish' | 'ingredient';
   /** Nutrition values per 100g */
   caloriesPer100g: number;
   proteinPer100g: number;
   fatPer100g: number;
   carbsPer100g: number;
   defaultWeight: number;
+  isCustom?: boolean;
+  ingredients?: ProductIngredientRef[];
 }
 
 export const PRODUCTS_DB: ProductItem[] = [
